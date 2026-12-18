@@ -159,6 +159,16 @@ public struct MediaTime: Sendable, Hashable, Codable, Comparable, CustomStringCo
         return Self.reduce(value, scale)
     }
 
+    /// Round a nonnegative position down to a whole step, optionally excluding the position itself.
+    public func roundedDown(to step: MediaTime, excludingSelf: Bool = false) -> MediaTime? {
+        guard !isNegative, step.isPositive else { return nil }
+        let numerator = Int128(value) * Int128(step.timescale)
+        let denominator = Int128(timescale) * Int128(step.value)
+        let count = numerator / denominator - (excludingSelf && numerator.isMultiple(of: denominator) ? 1 : 0)
+        guard let whole = Int64(exactly: max(count, 0)), let factor = Rational(whole, 1) else { return nil }
+        return step.multiplied(by: factor)
+    }
+
     private func combine(_ other: MediaTime, _ operation: (Int128, Int128) -> Int128) -> MediaTime? {
         let common = Int128(timescale) * Int128(other.timescale)
         let value = operation(Int128(self.value) * Int128(other.timescale), Int128(other.value) * Int128(timescale))

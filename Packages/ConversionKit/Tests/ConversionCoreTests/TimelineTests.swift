@@ -286,7 +286,7 @@ struct TimelineTests {
             Issue.record("compiles")
             return
         }
-        #expect(PreviewArguments.sourceTime(forEdited: .seconds(1), edits: edits) == nil, "no single source time")
+        #expect(PreviewArguments.sourceTime(forEdited: .seconds(1), edits: edits) == .zero, "first frame of the second segment")
         #expect(PreviewArguments.isWithinOutput(time("1.5"), edits: edits) && !PreviewArguments.isWithinOutput(.seconds(2), edits: edits))
         let still = try #require(PreviewArguments.still(sourcePath: "/in.mp4", videoStreamIndex: 0, edits: edits, at: time("1.5"), outputPath: "/p.png"))
         #expect(still.adjacent("-ss", "1.500000") && still.adjacent("-frames:v", "1") && still.adjacent("-compression_level", "1"))
@@ -302,6 +302,54 @@ struct TimelineTests {
         let sample = try #require(PreviewArguments.sample(sourcePath: "/in.mp4", videoStreamIndex: 0, audioStreamIndex: 1, audioChannels: 1,
                                                           edits: edits, window: window, outputPath: "/p.mp4"))
         #expect(sample.adjacent("-t", "1.000000") && sample.contains("[aout]") && sample.contains { $0.contains("fade=t=in") })
+    }
+
+    @Test func playheadMapsTrimGapsRepeatsAndSpeed() throws {
+        let media = try asset("av-basic")
+        let video = try #require(media.stream(at: 0)?.video)
+        var recipe = EditRecipe(trim: range("0.5", "1.5"))
+        let trimmed = try #require(EditCompiler.compile(recipe, video: video, sourceDuration: media.duration, alignment: .none).edits)
+        #expect(PreviewArguments.editedTime(forSource: time("0.25"), edits: trimmed) == .zero)
+        #expect(PreviewArguments.editedTime(forSource: time("1.25"), edits: trimmed) == time("0.75"))
+        #expect(PreviewArguments.sourceTime(forEdited: time("0.75"), edits: trimmed) == time("1.25"))
+        #expect(PreviewArguments.editedTime(forSource: time("1.75"), edits: trimmed) == .seconds(1))
+
+        recipe.trim = nil
+        recipe.segments = [range("0", "0.5"), range("1", "1.5"), range("0", "0.5")]
+        recipe.speed = PlaybackSpeed(Rational(2, 1)!)
+        let edited = try #require(EditCompiler.compile(recipe, video: video, sourceDuration: media.duration, alignment: .none).edits)
+        let timeline = try #require(edited.timeline)
+        #expect(timeline.editedTime(forSource: time("0.25")) == time("0.125"))
+        #expect(timeline.sourceTime(forEdited: time("0.625")) == time("0.25"))
+        #expect(timeline.editedTime(forSource: time("0.75")) == time("0.25"))
+        #expect(timeline.sourceTime(forEdited: time("0.25")) == .seconds(1))
+        #expect(timeline.editedTime(forSource: time("1.25")) == time("0.375"))
+        #expect(timeline.sourceTime(forEdited: time("0.375")) == time("1.25"))
+        #expect(timeline.editedTime(forSource: time("1.75")) == timeline.duration)
+    }
+
+    @Test func playheadMapsReverseAndRejectsHeldAndJoinedFrames() throws {
+        let clip = try #require(JoinedClip(try asset("av-basic", path: "/join.mp4")))
+        let reversed = try planned(try plan {
+            $0.trim = range("0.5", "1.5")
+            $0.speed = PlaybackSpeed(Rational(2, 1)!)
+            $0.reverse = true
+            $0.joinedClips = [clip]
+        })
+        let timeline = try #require(reversed.timeline)
+        let lastSourceFrame = MediaTime(value: 44, timescale: 30)!
+        #expect(timeline.sourceTime(forEdited: time("0.999")) == nil, "the frame is still in the joined clip")
+        #expect(timeline.sourceTime(forEdited: .seconds(1)) == lastSourceFrame)
+        #expect(timeline.editedTime(forSource: lastSourceFrame) == .seconds(1))
+        #expect(timeline.sourceTime(forEdited: MediaTime(value: 89, timescale: 60)!) == time("0.5"))
+
+        let held = try planned(try plan { $0.replacementAudio = replacement(seconds: "3", policy: .keepAudioLength) })
+        let hold = try #require(held.timeline)
+        #expect(hold.sourceTime(forEdited: time("1.5")) == time("1.5"))
+        #expect(hold.sourceTime(forEdited: .seconds(2)) == nil)
+        #expect(hold.sourceTime(forEdited: time("2.5")) == nil)
+        let joined = try planned(try plan { $0.joinedClips = [clip] })
+        #expect(joined.timeline?.sourceTime(forEdited: .seconds(2)) == nil)
     }
 
     /// Synthesized Codable (D24): every stored edit is saved and loaded; a recipe missing one fails.

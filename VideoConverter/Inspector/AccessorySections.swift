@@ -16,6 +16,14 @@ struct AccessorySections: View, EditRecipeSection {
     let allIssues: [ValidationIssue]
 
     @State private var message: String?
+    @FocusedValue(\.framePreview) private var focusedPreview
+
+    private var preview: PreviewModel? { focusedPreview?.sourceID == sourceID ? focusedPreview : nil }
+
+    private func timing(_ layer: EditRecipe.Layer) -> LayerTiming {
+        LayerTiming(model: model, sourceID: sourceID, layer: layer, preview: preview, compiled: compiled,
+                    video: settings.selectedVideo(in: asset)?.video)
+    }
 
     var body: some View {
         if settings.videoStreamIndex != nil {
@@ -124,16 +132,21 @@ struct AccessorySections: View, EditRecipeSection {
     private var captions: some View {
         CollapsibleSection("Captions") {
             ForEach(Array(edits.captions.enumerated()), id: \.offset) { index, caption in
-                CaptionEditor(index: index, caption: caption, duration: compiled?.duration) { updated in
+                CaptionEditor(index: index, caption: caption, timing: timing(.caption(index))) { updated in
+                    preview?.selectedLayer = .caption(index)
                     // Typing coalesces into one undo step per caption.
                     model.workspace.setEdits(sourceID, undoName: "Caption", coalescing: "caption\(index)") {
                         if $0.captions.indices.contains(index) { $0.captions[index] = updated }
                     }
                 } remove: {
+                    preview?.selectedLayer = nil
                     set("Remove Caption") { if $0.captions.indices.contains(index) { $0.captions.remove(at: index) } }
                 }
             }
-            Button("Add Caption") { set("Add Caption") { $0.captions.append(Caption(text: "Caption")) } }
+            Button("Add Caption") {
+                set("Add Caption") { $0.captions.append(Caption(text: "Caption")) }
+                preview?.selectedLayer = .caption(edits.captions.count)
+            }
                 .accessibilityIdentifier("addCaptionButton")
             ForEach(allIssues.under(EditIssueFields.captions)) { IssueRow(issue: $0) }
         }
@@ -145,9 +158,11 @@ struct AccessorySections: View, EditRecipeSection {
     private var overlays: some View {
         CollapsibleSection("Image Overlays") {
             ForEach(Array(edits.overlays.enumerated()), id: \.offset) { index, overlay in
-                OverlayEditor(index: index, overlay: overlay, duration: compiled?.duration) { updated in
+                OverlayEditor(index: index, overlay: overlay, timing: timing(.image(index))) { updated in
+                    preview?.selectedLayer = .image(index)
                     set("Image Overlay") { if $0.overlays.indices.contains(index) { $0.overlays[index] = updated } }
                 } remove: {
+                    preview?.selectedLayer = nil
                     set("Remove Image") { if $0.overlays.indices.contains(index) { $0.overlays.remove(at: index) } }
                 }
             }
@@ -164,15 +179,18 @@ struct AccessorySections: View, EditRecipeSection {
     private var blurs: some View {
         CollapsibleSection("Blur") {
             ForEach(Array(edits.blurs.enumerated()), id: \.offset) { index, blur in
-                BlurEditor(index: index, blur: blur, duration: compiled?.duration) { updated in
+                BlurEditor(index: index, blur: blur, timing: timing(.blur(index))) { updated in
+                    preview?.selectedLayer = .blur(index)
                     set("Blur") { if $0.blurs.indices.contains(index) { $0.blurs[index] = updated } }
                 } remove: {
+                    preview?.selectedLayer = nil
                     set("Remove Blur") { if $0.blurs.indices.contains(index) { $0.blurs.remove(at: index) } }
                 }
             }
             Button("Add Blur") {
                 let region = BlurRegion.centered(width: compiled?.width ?? 1920, height: compiled?.height ?? 1080)
                 set("Add Blur") { $0.blurs.append(region) }
+                preview?.selectedLayer = .blur(edits.blurs.count)
             }
             .disabled(compiled == nil)
             .help("Blur a rectangle, such as a license plate or a face")
@@ -193,37 +211,121 @@ struct AccessorySections: View, EditRecipeSection {
     private func chooseImage() {
         guard let url = FilePanel.choose(title: "Add Image", prompt: "Add", contentTypes: [.image]) else { return }
         let width = compiled?.width ?? 1920
-        Task { message = await model.addOverlayImage(sourceID, url: url, outputWidth: width) }
+        Task {
+            message = await model.addOverlayImage(sourceID, url: url, outputWidth: width)
+            if message == nil, let count = model.workspace.draft(for: sourceID)?.settings.edits.overlays.count, count > 0 {
+                preview?.selectedLayer = .image(count - 1)
+            }
+        }
     }
 }
 
-/// Optional output-time interval: "Whole video" or exact start/end fields.
+@MainActor
+struct LayerTiming {
+    let model: AppModel
+    let sourceID: String
+    let layer: EditRecipe.Layer
+    let preview: PreviewModel?
+    let compiled: CompiledEdits?
+    let video: VideoProperties?
+
+    var duration: MediaTime? { compiled?.duration }
+    var playhead: MediaTime? { preview?.playheadEditedTime(edits: compiled, observingPlayback: true) }
+    var livePlayhead: MediaTime? { preview?.playheadEditedTime(edits: compiled) }
+    var frame: MediaTime { PreviewModel.editedFrameStep(edits: compiled, video: video) }
+    private var recipe: EditRecipe? { model.workspace.draft(for: sourceID)?.settings.edits }
+
+    var name: String {
+        switch layer {
+        case .blur: "Blur"
+        case .image: "Image"
+        case .caption: "Caption"
+        }
+    }
+
+    var canSplit: Bool {
+        guard let time = playhead, let duration, let recipe,
+              let range = recipe.shownRange(of: layer, duration: duration),
+              let before = time.subtracting(range.start), let after = range.end.subtracting(time) else { return false }
+        return before >= frame && after >= frame
+    }
+
+    func split() {
+        guard let time = livePlayhead, let duration,
+              let updated = recipe?.splitting(layer, at: time, duration: duration, frame: frame) else { NSSound.beep(); return }
+        model.workspace.setEdits(sourceID, undoName: "Split \(name)") { $0 = updated }
+        preview?.selectedLayer = layer.following
+        preview?.showEdited(at: time)
+    }
+
+    func setBoundary(start: Bool) {
+        guard let time = livePlayhead, let recipe, let duration,
+              let shown = recipe.shownRange(of: layer, duration: duration),
+              let range = TimeRange(start: start ? time : shown.start, end: start ? shown.end : time),
+              range.start >= .zero, range.end <= duration else { NSSound.beep(); return }
+        model.workspace.setEdits(sourceID, undoName: "Set \(name) \(start ? "Start" : "End")") { $0.setShownRange(range, of: layer) }
+        preview?.selectedLayer = layer
+    }
+}
+
+/// Optional output-time interval, with exact fields and playhead actions.
 struct IntervalFields: View {
     let label: String
     let interval: TimeRange?
-    let duration: MediaTime?
+    let timing: LayerTiming
     let change: (TimeRange?) -> Void
 
     var body: some View {
-        Toggle("Whole video", isOn: Binding(get: { interval == nil }, set: { whole in
-            if whole { change(nil) } else if let duration { change(TimeRange(start: .zero, end: duration)) }
-        }))
-        .disabled(duration == nil && interval == nil)
-        .accessibilityLabel("\(label): show for the whole video")
+        HStack {
+            Toggle("Whole video", isOn: Binding(get: { interval == nil }, set: { whole in
+                if whole { change(nil) } else if let duration = timing.duration { change(TimeRange(start: .zero, end: duration)) }
+            }))
+            .disabled(timing.duration == nil && interval == nil)
+            .accessibilityLabel("\(label): show for the whole video")
+            if interval == nil {
+                Spacer()
+                playheadButton(start: true)
+                playheadButton(start: false)
+            }
+        }
         if let interval {
-            LabeledContent("Shown") {
+            LabeledContent("Shown Start") {
                 HStack(spacing: 4) {
-                    TimeRangeFields(label: label, range: interval, step: MediaTime.tenthStep) { change($0) }
+                    TimeField(label: "\(label) start", time: interval.start, step: MediaTime.tenthStep) {
+                        if let range = TimeRange(start: $0, end: interval.end) { change(range) } else { NSSound.beep() }
+                    }
+                    playheadButton(start: true)
+                }
+            }
+            LabeledContent("Shown End") {
+                HStack(spacing: 4) {
+                    TimeField(label: "\(label) end", time: interval.end, step: MediaTime.tenthStep) {
+                        if let range = TimeRange(start: interval.start, end: $0) { change(range) } else { NSSound.beep() }
+                    }
+                    playheadButton(start: false)
                 }
             }
         }
+    }
+
+    private func playheadButton(start: Bool) -> some View {
+        let action = start ? "Set Start" : "Set End"
+        let available = timing.playhead != nil && timing.duration != nil
+        return Button(action, systemImage: start ? "arrow.right.to.line" : "arrow.left.to.line") {
+            timing.setBoundary(start: start)
+        }
+        .labelStyle(.iconOnly)
+        .buttonStyle(.borderless)
+        .disabled(!available)
+        .accessibilityLabel("\(label): \(action) at Playhead")
+        .help(available ? "\(action) at the current preview position." : "Move the preview playhead inside the output.")
     }
 }
 
 struct CaptionEditor: View {
     let index: Int
     let caption: Caption
-    let duration: MediaTime?
+    let timing: LayerTiming
     let update: (Caption) -> Void
     let remove: () -> Void
 
@@ -231,12 +333,7 @@ struct CaptionEditor: View {
 
     var body: some View {
         VStack(alignment: .leading, spacing: 6) {
-            HStack {
-                Text("Caption \(index + 1)").font(.headline)
-                Spacer()
-                Button("Remove", systemImage: "minus.circle", action: remove).labelStyle(.iconOnly)
-                    .accessibilityLabel("Remove caption \(index + 1)")
-            }
+            LayerHeader(title: "Caption \(index + 1)", systemImage: "text.bubble", removeLabel: "Remove caption \(index + 1)", timing: timing, remove: remove)
             TextField("Caption \(index + 1) text", text: $text, axis: .vertical)
                 .lineLimit(1...4)
                 .onSubmit { commit() }
@@ -258,7 +355,7 @@ struct CaptionEditor: View {
                 }, in: Caption.sizeRange, step: 0.01)
             }
             Toggle("Outline", isOn: binding(\.outline))
-            IntervalFields(label: "Caption \(index + 1)", interval: caption.interval, duration: duration) { binding(\.interval).wrappedValue = $0 }
+            IntervalFields(label: "Caption \(index + 1)", interval: caption.interval, timing: timing) { binding(\.interval).wrappedValue = $0 }
         }
         .onAppear { text = caption.text }
         .onChange(of: caption.text) { if text != caption.text { text = caption.text } } // Undo/redo.
@@ -287,17 +384,21 @@ struct CaptionEditor: View {
 struct OverlayEditor: View {
     let index: Int
     let overlay: ImageOverlay
-    let duration: MediaTime?
+    let timing: LayerTiming
     let update: (ImageOverlay) -> Void
     let remove: () -> Void
 
     var body: some View {
-        LayerHeader(title: overlay.source.fileName, systemImage: "photo", removeLabel: "Remove image \(index + 1)", remove: remove)
-        LabeledContent("Position") {
-            HStack(spacing: 10) {
-                LayerField(short: "X", label: "Image \(index + 1) X", identifier: "overlay\(index)X", value: overlay.x) { binding(\.x).wrappedValue = $0 }
-                LayerField(short: "Y", label: "Image \(index + 1) Y", identifier: "overlay\(index)Y", value: overlay.y) { binding(\.y).wrappedValue = $0 }
-            }
+        LayerHeader(title: "Image \(index + 1) · \(overlay.source.fileName)", systemImage: "photo", removeLabel: "Remove image \(index + 1)",
+                    timing: timing, remove: remove)
+        LayerPositionFields(label: "Image \(index + 1)", identifier: "overlay\(index)", timing: timing,
+                            rect: CropRect(x: overlay.x, y: overlay.y, width: overlay.width, height: overlay.height),
+                            interval: overlay.interval, keys: overlay.keyframes) { x, y, keys in
+            var changed = overlay
+            changed.x = x
+            changed.y = y
+            changed.keyframes = keys
+            update(changed)
         }
         LabeledContent("Size") {
             HStack(spacing: 4) {
@@ -322,7 +423,7 @@ struct OverlayEditor: View {
                     .accessibilityHidden(true)
             }
         }
-        IntervalFields(label: "Image \(index + 1)", interval: overlay.interval, duration: duration) { binding(\.interval).wrappedValue = $0 }
+        IntervalFields(label: "Image \(index + 1)", interval: overlay.interval, timing: timing) { binding(\.interval).wrappedValue = $0 }
     }
 
     /// One overlay property; `adjust` corrects a value before it is applied.
@@ -338,17 +439,20 @@ struct OverlayEditor: View {
 struct BlurEditor: View {
     let index: Int
     let blur: BlurRegion
-    let duration: MediaTime?
+    let timing: LayerTiming
     let update: (BlurRegion) -> Void
     let remove: () -> Void
 
     var body: some View {
-        LayerHeader(title: "Blur \(index + 1)", systemImage: "square.dashed", removeLabel: "Remove blur \(index + 1)", remove: remove)
-        LabeledContent("Position") {
-            HStack(spacing: 10) {
-                LayerField(short: "X", label: "Blur \(index + 1) X", identifier: "blur\(index)X", value: blur.x) { binding(\.x).wrappedValue = $0 }
-                LayerField(short: "Y", label: "Blur \(index + 1) Y", identifier: "blur\(index)Y", value: blur.y) { binding(\.y).wrappedValue = $0 }
-            }
+        LayerHeader(title: "Blur \(index + 1)", systemImage: "square.dashed", removeLabel: "Remove blur \(index + 1)", timing: timing, remove: remove)
+        LayerPositionFields(label: "Blur \(index + 1)", identifier: "blur\(index)", timing: timing,
+                            rect: CropRect(x: blur.x, y: blur.y, width: blur.width, height: blur.height),
+                            interval: blur.interval, keys: blur.keyframes) { x, y, keys in
+            var changed = blur
+            changed.x = x
+            changed.y = y
+            changed.keyframes = keys
+            update(changed)
         }
         LabeledContent("Size") {
             HStack(spacing: 10) {
@@ -361,7 +465,7 @@ struct BlurEditor: View {
             Text("Medium").tag(2)
             Text("Strong").tag(3)
         }
-        IntervalFields(label: "Blur \(index + 1)", interval: blur.interval, duration: duration) { binding(\.interval).wrappedValue = $0 }
+        IntervalFields(label: "Blur \(index + 1)", interval: blur.interval, timing: timing) { binding(\.interval).wrappedValue = $0 }
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<BlurRegion, Value>) -> Binding<Value> {
@@ -373,11 +477,117 @@ struct BlurEditor: View {
     }
 }
 
-/// The first row of an image or blur: what it is, and a borderless Remove button.
+/// Shared motion controls for image and blur layers, including keyboard editing of key coordinates.
+struct LayerPositionFields: View {
+    let label: String
+    let identifier: String
+    let timing: LayerTiming
+    let rect: CropRect
+    let interval: TimeRange?
+    let keys: [LayerKey]
+    let update: (Int, Int, [LayerKey]) -> Void
+
+    var body: some View {
+        let time = timing.playhead
+        let shownHere = time.map { interval?.contains($0) != false } ?? false
+        let currentKey = time.flatMap { LayerKey.index(near: $0, in: keys, within: timing.frame) }
+        let shownPosition = time.map(position(at:)) ?? (x: rect.x, y: rect.y)
+        LabeledContent("Position") {
+            HStack(spacing: 10) {
+                LayerField(short: "X", label: "\(label) X", identifier: identifier + "X", value: shownPosition.x) { setPosition(x: $0) }
+                LayerField(short: "Y", label: "\(label) Y", identifier: identifier + "Y", value: shownPosition.y) { setPosition(y: $0) }
+            }
+            .disabled(!keys.isEmpty && !shownHere)
+        }
+        HStack {
+            Button("Add Key at Playhead", systemImage: "plus.diamond") {
+                guard let time = timing.livePlayhead, interval?.contains(time) != false else { return }
+                let point = position(at: time)
+                setKey(at: time, x: point.x, y: point.y)
+            }
+            .buttonStyle(.borderless)
+            .disabled(!shownHere || currentKey != nil || keys.count >= LayerKey.limit)
+            .help("Add a position key on a frame where \(label) is shown.")
+            .accessibilityIdentifier(identifier + "AddKey")
+            if !keys.isEmpty {
+                Spacer(minLength: 2)
+                Button("Remove Key", systemImage: "minus.diamond") {
+                    guard let time = timing.livePlayhead,
+                          let index = LayerKey.index(near: time, in: keys, within: timing.frame) else { return }
+                    var updated = keys
+                    updated.remove(at: index)
+                    timing.preview?.layerMessage = nil
+                    if updated.isEmpty, let compiled = timing.compiled {
+                        update(min(max(rect.x, 0), max(compiled.width - rect.width, 0)),
+                               min(max(rect.y, 0), max(compiled.height - rect.height, 0)), updated)
+                    } else {
+                        update(rect.x, rect.y, updated)
+                    }
+                }
+                .buttonStyle(.borderless)
+                .labelStyle(.iconOnly)
+                .disabled(currentKey == nil)
+                .help("Remove the position key at the playhead.")
+                .accessibilityLabel("Remove \(label) key at playhead")
+                .accessibilityIdentifier(identifier + "RemoveKey")
+            }
+        }
+        if !keys.isEmpty {
+            ScrollView {
+                VStack(alignment: .leading, spacing: 4) {
+                    ForEach(keys, id: \.time) { key in
+                        Button {
+                            NSApp.keyWindow?.makeFirstResponder(nil)
+                            timing.preview?.selectedLayer = timing.layer
+                            timing.preview?.showEdited(at: key.time)
+                        } label: {
+                            Text(Timecode.format(key.time)).monospacedDigit()
+                        }
+                        .buttonStyle(.link)
+                        .disabled(timing.preview == nil || timing.compiled.map { !PreviewArguments.isWithinOutput(key.time, edits: $0) } != false)
+                        .accessibilityLabel("\(label) key at \(Timecode.format(key.time))")
+                    }
+                }
+                .frame(maxWidth: .infinity, alignment: .leading)
+            }
+            .frame(height: Double(min(keys.count, 4)) * 23)
+            .accessibilityLabel("\(label) position keys")
+        }
+        if keys.count >= LayerKey.limit {
+            Text("Up to \(LayerKey.limit) position keys. Remove a key before adding another.").secondaryNote(wraps: true)
+        }
+    }
+
+    private func position(at time: MediaTime) -> (x: Int, y: Int) {
+        LayerKey.position(at: time, in: keys, x: rect.x, y: rect.y,
+                          maxX: (timing.compiled?.width ?? rect.width) - rect.width,
+                          maxY: (timing.compiled?.height ?? rect.height) - rect.height)
+    }
+
+    private func setPosition(x: Int? = nil, y: Int? = nil) {
+        if keys.isEmpty {
+            update(x ?? rect.x, y ?? rect.y, keys)
+        } else if let time = timing.livePlayhead, interval?.contains(time) != false {
+            let point = position(at: time)
+            setKey(at: time, x: x ?? point.x, y: y ?? point.y)
+        }
+    }
+
+    private func setKey(at time: MediaTime, x: Int, y: Int) {
+        guard let updated = LayerKey.setting(LayerKey(time: time, x: x, y: y), in: keys, within: timing.frame) else {
+            timing.preview?.layerMessage = "This layer already has \(LayerKey.limit) keys. Remove a key before adding another."
+            return
+        }
+        update(rect.x, rect.y, updated)
+    }
+}
+
+/// A layer's title and actions.
 struct LayerHeader: View {
     let title: String
     let systemImage: String
     let removeLabel: String
+    let timing: LayerTiming
     let remove: () -> Void
 
     var body: some View {
@@ -389,6 +599,16 @@ struct LayerHeader: View {
             }
             .font(.headline)
             Spacer(minLength: 8)
+            Menu {
+                Button("Split at Playhead", systemImage: "scissors", action: timing.split)
+                    .disabled(!timing.canSplit)
+                    .help("Move the playhead at least one frame inside the layer to split it.")
+            } label: {
+                Label("Actions for \(title)", systemImage: "ellipsis.circle")
+            }
+            .labelStyle(.iconOnly)
+            .menuStyle(.borderlessButton)
+            .menuIndicator(.hidden)
             Button("Remove", systemImage: "minus.circle", action: remove)
                 .labelStyle(.iconOnly)
                 .buttonStyle(.borderless)

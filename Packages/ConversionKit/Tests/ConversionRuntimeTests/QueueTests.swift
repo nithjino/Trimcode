@@ -370,15 +370,18 @@ struct QueueTests {
         #expect(FileManager.default.fileExists(atPath: store.file.path(percentEncoded: false)))
     }
 
-    /// Version 1 lacked the D29, D34, and D41 keys, version 2 the D34 and D41 keys, version 3 the D41 key.
-    @Test(arguments: [(1, ["blurs", "normalizeLoudness", "joinedClips", "joined", "toneMapHDR"]),
-                      (2, ["joinedClips", "joined", "toneMapHDR"]), (3, ["toneMapHDR"])])
+    @Test(arguments: [(1, ["blurs", "normalizeLoudness", "joinedClips", "joined", "toneMapHDR", "keyframes"]),
+                      (2, ["joinedClips", "joined", "toneMapHDR", "keyframes"]), (3, ["toneMapHDR", "keyframes"]), (4, ["keyframes"])])
     func olderQueuesLoadWithoutNewerEditFields(version: Int, missing: [String]) throws {
         let scratch = try Scratch()
         let source = scratch.path("s.mp4")
         try Data("v".utf8).write(to: URL(filePath: source))
         let store = QueueStore(directory: scratch.root.appending(path: "Support"))
-        let job = try QueueFixtures.job(source: source, destination: scratch.directory)
+        let image = try MediaInspector.identity(of: source)
+        let job = try QueueFixtures.job(source: source, destination: scratch.directory) {
+            if version >= 2 { $0.edits.blurs = [BlurRegion(x: 0, y: 0, width: 40, height: 40)] }
+            $0.edits.overlays = [ImageOverlay(source: image, imageWidth: 32, imageHeight: 32, x: 0, y: 0, width: 32)]
+        }
         try store.save(QueueSnapshot(jobs: [job], paused: true))
         // Rewrite the file as that version wrote it.
         var removed = 0
@@ -404,7 +407,13 @@ struct QueueTests {
         let source = scratch.path("s.mp4")
         try Data("v".utf8).write(to: URL(filePath: source))
         let store = QueueStore(directory: scratch.root.appending(path: "Support"))
-        var job = try QueueFixtures.job(source: source, destination: scratch.directory)
+        let image = try MediaInspector.identity(of: source)
+        let keys = [LayerKey(time: .zero, x: 3, y: 4), LayerKey(time: .seconds(1), x: 60, y: 40)]
+        var job = try QueueFixtures.job(source: source, destination: scratch.directory) {
+            $0.edits.blurs = [BlurRegion(x: 0, y: 0, width: 40, height: 40, keyframes: keys)]
+            $0.edits.overlays = [ImageOverlay(source: image, imageWidth: 32, imageHeight: 32, x: 0, y: 0, width: 32, keyframes: keys)]
+        }
+        #expect(job.plan.timeline?.overlays.first?.keyframes == keys)
         job.state = .interrupted(Interruption(kind: .outputFound, stage: .publishing, attemptID: "x", outputPath: "/out.mp4",
                                               outputFile: .init(device: 1, inode: 2, size: 3), detail: "found"))
         try store.save(QueueSnapshot(jobs: [job], paused: false))

@@ -65,6 +65,66 @@ public enum CaptionColor: String, Sendable, Hashable, Codable, CaseIterable {
     case white, yellow, black
 }
 
+/// An animated layer position, in output time and pixels.
+public struct LayerKey: Sendable, Hashable, Codable {
+    public var time: MediaTime
+    public var x: Int
+    public var y: Int
+
+    public init(time: MediaTime, x: Int, y: Int) {
+        self.time = time
+        self.x = x
+        self.y = y
+    }
+
+    public static let limit = 64
+
+    static func valid(_ keys: [Self]) -> Bool {
+        keys.count <= limit && keys.first?.time.isNegative != true
+            && zip(keys, keys.dropFirst()).allSatisfy { Timecode.microseconds($0.time) < Timecode.microseconds($1.time) }
+    }
+
+    public static func index(near time: MediaTime, in keys: [Self], within frame: MediaTime) -> Int? {
+        var nearest: Int?
+        var distance = frame
+        for index in keys.indices {
+            let at = keys[index].time
+            if let difference = max(at, time).subtracting(min(at, time)), difference < distance {
+                distance = difference
+                nearest = index
+            }
+        }
+        return nearest
+    }
+
+    public static func setting(_ key: Self, in keys: [Self], within frame: MediaTime) -> [Self]? {
+        var updated = keys
+        if let index = index(near: key.time, in: keys, within: frame) {
+            updated[index].x = key.x
+            updated[index].y = key.y
+        } else {
+            updated.insert(key, at: keys.firstIndex { $0.time > key.time } ?? keys.count)
+        }
+        return valid(updated) ? updated : nil
+    }
+
+    public static func position(at time: MediaTime, in keys: [Self], x: Int, y: Int,
+                                maxX: Int, maxY: Int) -> (x: Int, y: Int) {
+        guard let first = keys.first, time >= first.time else {
+            return keys.isEmpty ? (x, y) : (min(max(x, 0), max(maxX, 0)), min(max(y, 0), max(maxY, 0)))
+        }
+        let before = keys.last { $0.time <= time } ?? first
+        let after = keys.first { $0.time > time } ?? before
+        let duration = after.time.seconds - before.time.seconds
+        let fraction = duration > 0 ? (time.seconds - before.time.seconds) / duration : 0
+        func axis(_ a: Int, _ b: Int, _ limit: Int) -> Int {
+            let value = Double(a) + (Double(b) - Double(a)) * fraction
+            return Int(min(max(value.rounded(), 0), Double(max(limit, 0))))
+        }
+        return (axis(before.x, after.x, maxX), axis(before.y, after.y, maxY))
+    }
+}
+
 /// Text drawn over the output (output coordinates and output time).
 public struct Caption: Sendable, Hashable, Codable {
     public var text: String
@@ -103,9 +163,10 @@ public struct ImageOverlay: Sendable, Hashable, Codable {
     /// 0 (invisible) … 1 (opaque).
     public var opacity: Double
     public var interval: TimeRange?
+    public var keyframes: [LayerKey]
 
     public init(source: SourceIdentity, imageWidth: Int, imageHeight: Int, x: Int, y: Int, width: Int, opacity: Double = 1,
-                interval: TimeRange? = nil) {
+                interval: TimeRange? = nil, keyframes: [LayerKey] = []) {
         self.source = source
         self.imageWidth = imageWidth
         self.imageHeight = imageHeight
@@ -114,6 +175,7 @@ public struct ImageOverlay: Sendable, Hashable, Codable {
         self.width = width
         self.opacity = opacity
         self.interval = interval
+        self.keyframes = keyframes
     }
 
     /// Drawn height (shape kept, at least 1 pixel).
@@ -123,7 +185,6 @@ public struct ImageOverlay: Sendable, Hashable, Codable {
     }
 }
 
-/// One planned layer over the output, in order: captions are rendered assets, images are inputs.
 /// A blurred rectangle (license plates, faces) in output pixels and output time (decision D29).
 public struct BlurRegion: Sendable, Hashable, Codable {
     public var x: Int
@@ -134,17 +195,19 @@ public struct BlurRegion: Sendable, Hashable, Codable {
     public var strength: Int
     /// Output time range, or `nil` for the whole output.
     public var interval: TimeRange?
+    public var keyframes: [LayerKey]
 
     public static let strengthRange = 1...3
     public static let minimumSide = 8
 
-    public init(x: Int, y: Int, width: Int, height: Int, strength: Int = 2, interval: TimeRange? = nil) {
+    public init(x: Int, y: Int, width: Int, height: Int, strength: Int = 2, interval: TimeRange? = nil, keyframes: [LayerKey] = []) {
         self.x = x
         self.y = y
         self.width = width
         self.height = height
         self.strength = strength
         self.interval = interval
+        self.keyframes = keyframes
     }
 
     /// The centered quarter of a `width` × `height` picture: the starting rectangle.
@@ -152,11 +215,11 @@ public struct BlurRegion: Sendable, Hashable, Codable {
         BlurRegion(x: width / 4, y: height / 4, width: max(width / 2, minimumSide), height: max(height / 2, minimumSide))
     }
 
-    /// `boxblur` radius. Chroma planes are half size in 4:2:0, and boxblur refuses a radius over
-    /// half a plane's smaller side, so the radius stays within a quarter of the smaller side.
-    public var radius: Int { max(1, min(strength * 10, min(width, height) / 4)) }
+    /// FFmpeg 9 requires the radius to be strictly below half the smaller chroma side.
+    public var radius: Int { max(1, min(strength * 10, min(width, height) / 4 - 1)) }
 }
 
+/// One planned layer over the output, in order: captions are rendered assets, images are inputs.
 public struct OverlayLayer: Sendable, Hashable, Codable {
     public enum Content: Sendable, Hashable, Codable {
         /// Caption `index` of the recipe, rendered as a full-frame transparent PNG.
@@ -171,6 +234,8 @@ public struct OverlayLayer: Sendable, Hashable, Codable {
     public var height: Int
     public var opacity: Double
     public var interval: TimeRange?
+    /// Captions and fixed images have no position keys.
+    public var keyframes: [LayerKey]? = nil
 }
 
 /// Burned-in subtitles: staged by the attempt as `subtitles.<ext>` (and attached fonts beside

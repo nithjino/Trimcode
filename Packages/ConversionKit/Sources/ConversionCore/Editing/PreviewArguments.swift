@@ -17,12 +17,35 @@ public enum PreviewArguments {
     /// Encoders a motion sample needs; without them only stills are offered.
     public static let sampleEncoders = ["libx264", "aac"]
 
-    /// The source time shown at edited time `t`, or `nil` when `t` lies outside the output or
-    /// the timeline (segments, speed, reverse, M8) has no single source time for it.
+    /// The source time shown at edited time `t`, if the frame comes from this source.
     public static func sourceTime(forEdited time: MediaTime, edits: CompiledEdits) -> MediaTime? {
-        guard isWithinOutput(time, edits: edits), edits.timeline == nil else { return nil }
+        guard isWithinOutput(time, edits: edits) else { return nil }
+        if let timeline = edits.timeline { return timeline.sourceTime(forEdited: time) }
         guard let trim = edits.trim else { return time }
         return trim.start.adding(time)
+    }
+
+    /// The same source still can serve Edited when both use identical picture processing.
+    public static func unchangedSourceTime(forEdited time: MediaTime, edits: CompiledEdits, video: VideoProperties) -> MediaTime? {
+        guard edits.timeline == nil, let time = sourceTime(forEdited: time, edits: edits),
+              let source = EditCompiler.compile(.none, video: video, sourceDuration: nil, alignment: .none).edits,
+              source.filters == edits.filters, source.clearsDisplayMatrix == edits.clearsDisplayMatrix,
+              source.width == edits.width, source.height == edits.height else { return nil }
+        return time
+    }
+
+    public static func editedTime(forSource time: MediaTime, edits: CompiledEdits, snappingTo step: MediaTime? = nil) -> MediaTime {
+        let position: MediaTime
+        if let timeline = edits.timeline {
+            position = timeline.editedTime(forSource: time, snappingTo: step)
+        } else {
+            let offset = max(.zero, time.subtracting(edits.trim?.start ?? .zero) ?? .zero)
+            position = min(offset, edits.duration ?? offset)
+        }
+        guard let step else { return position }
+        // A timeline snaps within its segment so a cut can't snap back into the previous read.
+        if position == edits.duration { return position.roundedDown(to: step, excludingSelf: true) ?? position }
+        return edits.timeline == nil ? position.roundedDown(to: step) ?? position : position
     }
 
     /// Whether edited time `t` lies inside the output.

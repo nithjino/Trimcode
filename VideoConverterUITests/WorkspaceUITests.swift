@@ -138,7 +138,8 @@ final class WorkspaceUITests: VCUITestCase {
 
     /// Previews go to a private cache beside (not inside) the checked output folder.
     private var previewArguments: [String] {
-        ["-VCPreviewCache", outputDirectory.deletingLastPathComponent().appending(path: outputDirectory.lastPathComponent + "-previews").path(percentEncoded: false)]
+        ["-VCPreviewCache", outputDirectory.deletingLastPathComponent().appending(path: outputDirectory.lastPathComponent + "-previews").path(percentEncoded: false),
+         "-inspectorSectionExpanded.Edits", "YES"]
     }
 
     /// A click that lands while SwiftUI is re-rendering the field can leave it without keyboard
@@ -193,8 +194,8 @@ final class WorkspaceUITests: VCUITestCase {
         text(app.descendants(matching: .any)["outputDimensionsLabel"].firstMatch)
     }
 
-    @MainActor private func chooseEditedMode(_ app: XCUIApplication) {
-        let segment = app.radioButtons["Edited"].exists ? app.radioButtons["Edited"] : app.buttons["Edited"]
+    @MainActor private func choosePreviewMode(_ mode: String, in app: XCUIApplication) {
+        let segment = app.radioButtons[mode].exists ? app.radioButtons[mode] : app.buttons[mode]
         XCTAssertTrue(segment.waitForExistence(timeout: 5), "the Source/Edited control is reachable")
         segment.click()
     }
@@ -210,6 +211,7 @@ final class WorkspaceUITests: VCUITestCase {
         wait(60, "Convert is enabled") { convert.exists && convert.isEnabled }
 
         // Trim by typing exact times (keyboard alternative to the playhead buttons).
+        choosePreviewMode("Source", in: app)
         replaceText(app.textFields["trimStartField"], with: "0.5")
         replaceText(app.textFields["trimEndField"], with: "1.5")
         wait(5, "length reflects the trim") { app.staticTexts["Length 0:01.000"].exists }
@@ -232,6 +234,7 @@ final class WorkspaceUITests: VCUITestCase {
         wait(5, "⇧⌘Z redoes the crop") { self.outputSize(app).contains("240 × 200") }
 
         // Trim undo: shorten the end, undo, redo.
+        choosePreviewMode("Source", in: app)
         replaceText(app.textFields["trimEndField"], with: "1")
         wait(5, "the shorter trim applies") { app.staticTexts["Length 0:00.500"].exists }
         app.windows["workspace"].typeKey("z", modifierFlags: .command)
@@ -250,7 +253,10 @@ final class WorkspaceUITests: VCUITestCase {
         app.windows["workspace"].typeKey("z", modifierFlags: [.command, .shift])
         wait(5, "⇧⌘Z redoes the resize") { self.outputSize(app).contains("120 × 100") }
 
-        chooseEditedMode(app)
+        choosePreviewMode("Edited", in: app)
+        XCTAssertFalse(app.textFields["trimStartField"].isEnabled)
+        XCTAssertFalse(app.textFields["trimEndField"].isEnabled)
+        XCTAssertFalse(app.buttons["clearTrimButton"].isEnabled)
         wait(30, "an edited still appears") { self.editedStill(app).exists }
         Thread.sleep(forTimeInterval: 0.5)
         attach(app, "m5-edited-still")
@@ -265,7 +271,7 @@ final class WorkspaceUITests: VCUITestCase {
         let source = try fixture("av-basic.mp4")
         let app = launch(["-VCImport", source, "-VCOutputDirectory", outputDirectory.path(percentEncoded: false), "-VCWindowSize", "1180x780"] + previewArguments)
         wait(60, "Convert is enabled") { app.buttons["convertButton"].isEnabled }
-        chooseEditedMode(app)
+        choosePreviewMode("Edited", in: app)
         let play = app.buttons["playSampleButton"]
         wait(10, "sample button enabled") { play.exists && play.isEnabled }
         play.click()

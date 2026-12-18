@@ -97,6 +97,91 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
         return try Self.pixel(png, x: x, y: y)
     }
 
+    @Test func splitAndKeyedLayersRenderAtTheOutputPlayhead() async throws {
+        let scratch = try Scratch()
+        let striped = scratch.path("striped.mp4")
+        try await make(striped, ["-f", "lavfi", "-i",
+                                 "testsrc2=s=320x240:r=30:d=3,geq=lum='if(mod(floor(X/4),2),235,16)':cb=128:cr=128",
+                                 "-c:v", "libx264", "-qp", "0", "-pix_fmt", "yuv420p"])
+        let source = try await inspect(striped)
+        let blur = BlurRegion(x: 0, y: 32, width: 80, height: 80)
+        var recipe = EditRecipe()
+        recipe.blurs = [blur]
+        let duration = try #require(source.duration)
+        var split = try #require(recipe.splitting(.blur(0), at: time("1.5"), duration: duration, frame: MediaTime(value: 1, timescale: 30)!))
+        split.blurs[1].x = 240
+        let (stepped, steppedPath) = try await export(source, in: scratch, name: "split") { $0.edits = split }
+        let graph = try #require(FFmpegArguments.encode(stepped, inputPath: striped, outputPath: "/out.mp4")?
+            .first { $0.contains("boxblur") })
+        #expect(graph.contains("between(t,0.000000,1.500000)") && graph.contains("between(t,1.500000,3.000000)"))
+
+        func frame(_ path: String, at seconds: String) async throws -> String {
+            let png = scratch.path("frame-\(UUID().uuidString).png")
+            try await make(png, ["-ss", seconds, "-i", "file:" + path, "-frames:v", "1", "-c:v", "png", "-update", "1"])
+            return png
+        }
+        func variances(_ png: String) throws -> [Double] {
+            let (width, _, pixels) = try Self.rgba(png)
+            return [20, 140, 260].map { start in
+                let samples = (start..<(start + 40)).map { Double(pixels[(72 * width + $0) * 4]) }
+                let mean = samples.reduce(0, +) / Double(samples.count)
+                return samples.map { ($0 - mean) * ($0 - mean) }.reduce(0, +) / Double(samples.count)
+            }
+        }
+        let before = try variances(await frame(steppedPath, at: "1"))
+        let seam = try variances(await frame(steppedPath, at: "1.5"))
+        let after = try variances(await frame(steppedPath, at: "2"))
+        #expect(before[0] < 100 && before[2] > 8000, "first half: \(before)")
+        #expect(seam[0] > 8000 && seam[2] < 100, "exactly one half draws on the split frame: \(seam)")
+        #expect(after[0] > 8000 && after[2] < 100, "second half: \(after)")
+
+        let png = scratch.path("red.png")
+        try await make(png, ["-f", "lavfi", "-i", "color=c=red:s=32x32", "-frames:v", "1", "-c:v", "png", "-update", "1"])
+        let image = try MediaInspector.identity(of: png)
+        let (moving, movingPath) = try await export(source, in: scratch, name: "keys") {
+            var blur = blur
+            blur.keyframes = [LayerKey(time: time("0.5"), x: 0, y: 32), LayerKey(time: time("2.5"), x: 240, y: 32)]
+            $0.edits.blurs = [blur]
+            $0.edits.overlays = [ImageOverlay(source: image, imageWidth: 32, imageHeight: 32, x: 0, y: 160, width: 32,
+                                             keyframes: [LayerKey(time: time("0.5"), x: 0, y: 160), LayerKey(time: time("2.5"), x: 240, y: 160)])]
+        }
+        let middlePNG = try await frame(movingPath, at: "1.5")
+        let middle = try variances(middlePNG)
+        #expect(middle[0] > 8000 && middle[1] < 100 && middle[2] > 8000, "interpolated blur: \(middle)")
+        let red = try Self.pixel(middlePNG, x: 130, y: 172)
+        #expect(red.r > 180 && red.g < 40 && red.b < 40, "interpolated image: \(red)")
+        let first = try variances(await frame(movingPath, at: "0.25"))
+        let last = try variances(await frame(movingPath, at: "2.75"))
+        #expect(first[0] < 100 && first[2] > 8000 && last[0] > 8000 && last[2] < 100, "motion holds before and after its keys")
+
+        let video = try #require(source.stream(at: 0)?.video)
+        let edits = try #require(EditCompiler.compile(moving.edits, video: video, sourceDuration: duration, alignment: .none).edits)
+        let timeline = try #require(edits.timeline)
+        let preview = PreviewService(runner: runner, directory: scratch.root.appending(path: "previews"))
+        let request = PreviewService.Request(kind: .still, ffmpegPath: tools.ffmpegPath, toolchain: moving.toolchain,
+                                             source: source.source, accessories: .init(timeline: timeline, captions: [])) { output, assets in
+            PreviewArguments.still(sourcePath: striped, videoStreamIndex: 0, edits: edits, at: time("1.5"), outputPath: output, assets: assets)
+        }
+        let still = try await preview.generate(request).path(percentEncoded: false)
+        let previewVariance = try variances(still)
+        let previewRed = try Self.pixel(still, x: 130, y: 172)
+        #expect(previewVariance[0] > 8000 && previewVariance[1] < 100 && previewVariance[2] > 8000, "fast-seek preview: \(previewVariance)")
+        #expect(previewRed.r > 180 && previewRed.g < 40 && previewRed.b < 40, "preview image: \(previewRed)")
+
+        let window = try #require(PreviewArguments.sampleWindow(startingAt: time("1.5"), edits: edits))
+        let sampleRequest = PreviewService.Request(kind: .sample, ffmpegPath: tools.ffmpegPath, toolchain: moving.toolchain,
+                                                   source: source.source, accessories: .init(timeline: timeline, captions: [])) { output, assets in
+            PreviewArguments.sample(sourcePath: striped, videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2, edits: edits,
+                                    window: window, outputPath: output, assets: assets)
+        }
+        let sample = try await preview.generate(sampleRequest).path(percentEncoded: false)
+        let samplePNG = try await frame(sample, at: "0")
+        let sampleVariance = try variances(samplePNG)
+        let sampleRed = try Self.pixel(samplePNG, x: 130, y: 172)
+        #expect(sampleVariance[0] > 8000 && sampleVariance[1] < 100 && sampleVariance[2] > 8000, "sample starts at the same key position")
+        #expect(sampleRed.r > 180 && sampleRed.g < 40 && sampleRed.b < 40, "sample image: \(sampleRed)")
+    }
+
     /// Pixels brighter than 200 in every channel within `rows`.
     static func brightPixels(_ png: String, rows: Range<Int>) throws -> Int {
         var count = 0

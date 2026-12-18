@@ -11,6 +11,7 @@ struct SourceDetailView: View {
     let asset: MediaAsset
     @State private var preview: PreviewModel
     @State private var trimKeyMonitor: Any?
+    @Environment(\.undoManager) private var undoManager
     /// Source or Edited stays as chosen when another source is selected.
     @SceneStorage("previewMode") private var lastMode: PreviewModel.Mode = .source
 
@@ -28,15 +29,15 @@ struct SourceDetailView: View {
         // One analysis per evaluation (code review H20), handed to the parts that show it.
         let analysis = model.analysis(for: sourceID)
         let compiled = analysis?.compiledEdits
+        let stillKey = preview.currentStillKey(model: model)
         VStack(spacing: 10) {
             header
-            previewArea(compiled: compiled)
+            previewArea(compiled: compiled, stillKey: stillKey)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let draft {
                 if draft.settings.edits.segments.isEmpty {
                     TrimBar(model: model, sourceID: sourceID, asset: asset, draft: draft, video: video,
-                            issues: analysis?.issues.under(EditIssueFields.trim) ?? [],
-                            playhead: { preview.playheadSourceTime(edits: compiled) })
+                            issues: analysis?.issues.under(EditIssueFields.trim) ?? [], preview: preview)
                 } else {
                     // Several segments: edited in the inspector's Timeline section (M8).
                     HStack {
@@ -65,8 +66,9 @@ struct SourceDetailView: View {
         }
         .padding(16)
         .task { await preview.loadPlayer() }
-        .task(id: preview.currentStillKey(model: model)) {
-            await preview.refreshStill(preview.currentStillKey(model: model), model: model)
+        .task(id: preview.playheadPlayer) { await preview.observePlayback() }
+        .task(id: stillKey) {
+            await preview.refreshStill(stillKey, model: model)
         }
         .onChange(of: draft?.revision) {
             preview.draftChanged()
@@ -74,9 +76,18 @@ struct SourceDetailView: View {
                 preview.editedTime = .zero
             }
         }
-        .onChange(of: preview.mode) {
+        .onChange(of: preview.mode) { old, new in
+            preview.carryPlayhead(from: old, edits: compiled, video: video)
             preview.pause()
-            lastMode = preview.mode
+            if new == .source { preview.closeSample() }
+            lastMode = new
+        }
+        .onChange(of: preview.editedTime) { preview.layerMessage = nil }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidUndoChange, object: undoManager)) { _ in
+            preview.selectedLayer = nil
+        }
+        .onReceive(NotificationCenter.default.publisher(for: .NSUndoManagerDidRedoChange, object: undoManager)) { _ in
+            preview.selectedLayer = nil
         }
         .focusedSceneValue(\.framePreview, preview)
         // A change to the picture (an image, a blur, a caption, a crop, ...) is only visible in
@@ -85,7 +96,11 @@ struct SourceDetailView: View {
             if old != nil, old != new, preview.mode == .source, !preview.cropEditing { preview.mode = .edited }
         }
         .onAppear {
-            preview.mode = lastMode
+            if lastMode == .edited, preview.mode == .source {
+                preview.showEdited(at: preview.editedTime)
+            } else {
+                preview.mode = lastMode
+            }
             trimKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 // Local monitors run on the main thread.
                 MainActor.assumeIsolated { handleTrimKey(event) } ? nil : event
@@ -102,17 +117,24 @@ struct SourceDetailView: View {
     /// not a key equivalent, so the letters still reach any text field being edited.
     /// Returns whether the key was used.
     private func handleTrimKey(_ event: NSEvent) -> Bool {
-        guard event.modifierFlags.isDisjoint(with: [.command, .control, .option, .shift]),
-              let key = event.charactersIgnoringModifiers?.lowercased(), key == "i" || key == "o",
+        guard let key = event.charactersIgnoringModifiers?.lowercased(),
               let window = event.window, window.isKeyWindow, window == NSApp.mainWindow,
-              !(window.firstResponder is NSText),
-              model.workspace.draft(for: sourceID)?.settings.edits.segments.isEmpty == true,
-              let time = preview.playheadSourceTime(edits: model.analysis(for: sourceID)?.compiledEdits)
-        else { return false }
+              !(window.firstResponder is NSText) else { return false }
+        let modifiers = event.modifierFlags.intersection([.command, .control, .option, .shift])
+        let setsBoundary = modifiers == .shift && (key == "i" || key == "o")
+        let splitsLayer = modifiers == [.command, .shift] && key == "k"
+        if let layer = preview.selectedLayer, setsBoundary || splitsLayer {
+            let timing = LayerTiming(model: model, sourceID: sourceID, layer: layer, preview: preview,
+                                     compiled: model.analysis(for: sourceID)?.compiledEdits, video: video)
+            if splitsLayer { timing.split() } else { timing.setBoundary(start: key == "i") }
+            return true
+        }
+        guard modifiers.isEmpty, key == "i" || key == "o", draft?.settings.edits.segments.isEmpty == true,
+              let time = preview.trimPlayhead else { return false }
         if key == "i" {
-            TrimBar.setStart(time, model: model, sourceID: sourceID, asset: asset)
+            TrimBar.setStart(time, preview: preview, model: model, sourceID: sourceID, asset: asset)
         } else {
-            TrimBar.setEnd(time, model: model, sourceID: sourceID, asset: asset)
+            TrimBar.setEnd(time, preview: preview, model: model, sourceID: sourceID, asset: asset)
         }
         return true
     }
@@ -149,6 +171,7 @@ struct SourceDetailView: View {
             Spacer()
             if preview.mode == .edited && !preview.cropEditing {
                 sampleControls
+                    .lineLimit(1)
             }
         }
     }
@@ -205,29 +228,50 @@ struct SourceDetailView: View {
     // MARK: Preview
 
     @ViewBuilder
-    private func previewArea(compiled: CompiledEdits?) -> some View {
+    private func previewArea(compiled: CompiledEdits?, stillKey: PreviewModel.StillKey?) -> some View {
+        let still = preview.still(for: stillKey)
+        let showsSourcePlayer = preview.player != nil && preview.mode == .source && !preview.cropEditing
         VStack(spacing: 8) {
             // Clipped as a whole: clipping the content rounded the corners of a fitted still.
             ZStack {
-                Color.black
-                content(compiled: compiled)
-                statusOverlay
+                // Cover the paused Source player while editing so AVKit keeps its presentation surface.
+                if let player = preview.player {
+                    VideoPlayer(player: player)
+                        .frame(maxWidth: .infinity, maxHeight: .infinity)
+                        .background(.black)
+                        .disabled(!showsSourcePlayer)
+                        .allowsHitTesting(showsSourcePlayer)
+                        .accessibilityHidden(!showsSourcePlayer)
+                        .accessibilityLabel("Source preview")
+                }
+                if !showsSourcePlayer {
+                    Color.black
+                    content(compiled: compiled, still: still)
+                }
+                statusOverlay(stillKey: stillKey, hasImage: still != nil)
             }
             .clipShape(RoundedRectangle(cornerRadius: 8))
             .contextMenu {
                 Button("Save Frame") { saveFrame() }
                     .disabled(preview.saveFrameBlockedReason(model: model) != nil)
             }
-            scrubber(compiled: compiled)
+            // Keep playback and stills in the same rectangle when their controls differ.
+            ZStack(alignment: .leading) {
+                TimeScrubber(label: "Preview position", time: .constant(.zero), duration: asset.duration,
+                             step: MediaTime.stepFor(video))
+                    .hidden()
+                    .accessibilityHidden(true)
+                scrubber(compiled: compiled)
+            }
         }
     }
 
     @ViewBuilder
-    private func content(compiled: CompiledEdits?) -> some View {
+    private func content(compiled: CompiledEdits?, still: NSImage?) -> some View {
         if preview.cropEditing, let video {
             let reference = video.displaySize
             ZStack {
-                stillImage
+                stillImage(still)
                 CropOverlay(crop: draft?.settings.edits.crop ?? .full(width: reference.width, height: reference.height),
                             pictureWidth: reference.width, pictureHeight: reference.height) { crop in
                     model.workspace.setCrop(sourceID, crop.isFullFrame(width: reference.width, height: reference.height) ? nil : crop,
@@ -236,31 +280,21 @@ struct SourceDetailView: View {
             }
             .accessibilityElement(children: .contain)
             .accessibilityLabel("Crop editor on the original picture, \(reference.width) by \(reference.height) pixels")
+        } else if preview.mode == .edited, let sample = preview.sample {
+            VideoPlayer(player: sample.player)
+                .accessibilityLabel("Edited sample from \(Timecode.format(sample.window.start)) to \(Timecode.format(sample.window.end))")
+        } else if preview.mode == .source && preview.playability == .checking {
+            ProgressView().tint(.white)
         } else {
-            switch preview.mode {
-            case .source:
-                switch preview.playability {
-                case .checking:
-                    ProgressView().tint(.white)
-                case .playable:
-                    if let player = preview.player {
-                        VideoPlayer(player: player).accessibilityLabel("Source preview")
-                    }
-                case .unplayable:
-                    stillImage.accessibilityLabel("Source frame at \(Timecode.format(preview.sourceTime))")
-                }
-            case .edited:
-                if let sample = preview.sample {
-                    VideoPlayer(player: sample.player)
-                        .accessibilityLabel("Edited sample from \(Timecode.format(sample.window.start)) to \(Timecode.format(sample.window.end))")
-                } else {
-                    ZStack {
-                        stillImage.accessibilityLabel("Edited frame at \(Timecode.format(preview.editedTime))")
-                        if let compiled, let edits = draft?.settings.edits, !edits.overlays.isEmpty || !edits.blurs.isEmpty {
-                            LayerRectOverlay(items: layerItems(edits), pictureWidth: compiled.width, pictureHeight: compiled.height,
-                                             drag: preview.layerDrag) { preview.beginLayerDrag($0, model: model) } end: { preview.endLayerDrag(changed: $0) }
-                        }
-                    }
+            let time = preview.mode == .source ? preview.sourceTime : preview.editedTime
+            ZStack {
+                stillImage(still).accessibilityLabel("\(preview.mode.rawValue) frame at \(Timecode.format(time))")
+                if preview.mode == .edited, let compiled, let edits = draft?.settings.edits,
+                   !edits.overlays.isEmpty || !edits.blurs.isEmpty {
+                    LayerRectOverlay(items: layerItems(edits, compiled: compiled), pictureWidth: compiled.width, pictureHeight: compiled.height,
+                                     selected: preview.selectedLayer, drag: preview.layerDrag) {
+                        preview.beginLayerDrag($0, model: model)
+                    } end: { preview.endLayerDrag(changed: $0) }
                 }
             }
         }
@@ -268,38 +302,75 @@ struct SourceDetailView: View {
 
     /// Image overlays and blurs as rectangles to drag on the edited still (decision D30). Each
     /// finished drag is one undoable edit, like the inspector's fields.
-    private func layerItems(_ edits: EditRecipe) -> [LayerRectOverlay.Item] {
-        let images = edits.overlays.enumerated().map { index, overlay in
-            LayerRectOverlay.Item(layer: .image(index), label: "Image \(index + 1)",
-                                  rect: CropRect(x: overlay.x, y: overlay.y, width: overlay.width, height: overlay.height),
-                                  content: .image(opacity: overlay.opacity), minimumSide: 8) { rect in
-                model.workspace.editDraft(sourceID, undoName: "Image Overlay") {
-                    guard $0.edits.overlays.indices.contains(index) else { return }
-                    $0.edits.overlays[index].x = rect.x
-                    $0.edits.overlays[index].y = rect.y
-                    $0.edits.overlays[index].width = rect.width
+    private func layerItems(_ edits: EditRecipe, compiled: CompiledEdits) -> [LayerRectOverlay.Item] {
+        let time = preview.editedTime
+        let frame = PreviewModel.editedFrameStep(edits: compiled, video: video)
+        let images = edits.overlays.enumerated().compactMap { index, overlay -> LayerRectOverlay.Item? in
+            guard overlay.interval?.contains(time) != false else { return nil }
+            let position = LayerKey.position(at: time, in: overlay.keyframes, x: overlay.x, y: overlay.y,
+                                             maxX: compiled.width - overlay.width, maxY: compiled.height - overlay.height)
+            return LayerRectOverlay.Item(layer: .image(index), label: "Image \(index + 1)",
+                                  rect: CropRect(x: position.x, y: position.y, width: overlay.width, height: overlay.height),
+                                  content: .image(opacity: overlay.opacity), minimumSide: 8) { rect, start in
+                var changed = overlay
+                if overlay.keyframes.isEmpty {
+                    changed.x = rect.x
+                    changed.y = rect.y
+                } else if rect.x != start.x || rect.y != start.y {
+                    let key = LayerKey(time: time, x: rect.x, y: rect.y)
+                    guard let keys = LayerKey.setting(key, in: overlay.keyframes, within: frame) else {
+                        preview.layerMessage = "This image already has \(LayerKey.limit) keys. Remove a key before adding another."
+                        return false
+                    }
+                    changed.keyframes = keys
                 }
+                changed.width = rect.width
+                model.workspace.setEdits(sourceID, undoName: "Image Overlay") {
+                    if $0.overlays.indices.contains(index) { $0.overlays[index] = changed }
+                }
+                return true
             }
         }
-        let blurs = edits.blurs.enumerated().map { index, blur in
-            LayerRectOverlay.Item(layer: .blur(index), label: "Blur \(index + 1)",
-                                  rect: CropRect(x: blur.x, y: blur.y, width: blur.width, height: blur.height),
-                                  content: .blur(strength: blur.strength), minimumSide: BlurRegion.minimumSide) { rect in
-                model.workspace.editDraft(sourceID, undoName: "Blur") {
-                    guard $0.edits.blurs.indices.contains(index) else { return }
-                    $0.edits.blurs[index].x = rect.x
-                    $0.edits.blurs[index].y = rect.y
-                    $0.edits.blurs[index].width = rect.width
-                    $0.edits.blurs[index].height = rect.height
+        let blurs = edits.blurs.enumerated().compactMap { index, blur -> LayerRectOverlay.Item? in
+            guard blur.interval?.contains(time) != false else { return nil }
+            let position = LayerKey.position(at: time, in: blur.keyframes, x: blur.x, y: blur.y,
+                                             maxX: compiled.width - blur.width, maxY: compiled.height - blur.height)
+            return LayerRectOverlay.Item(layer: .blur(index), label: "Blur \(index + 1)",
+                                  rect: CropRect(x: position.x, y: position.y, width: blur.width, height: blur.height),
+                                  content: .blur(strength: blur.strength), minimumSide: BlurRegion.minimumSide) { rect, start in
+                var changed = blur
+                if blur.keyframes.isEmpty {
+                    changed.x = rect.x
+                    changed.y = rect.y
+                } else if rect.x != start.x || rect.y != start.y {
+                    let key = LayerKey(time: time, x: rect.x, y: rect.y)
+                    guard let keys = LayerKey.setting(key, in: blur.keyframes, within: frame) else {
+                        preview.layerMessage = "This blur already has \(LayerKey.limit) keys. Remove a key before adding another."
+                        return false
+                    }
+                    changed.keyframes = keys
                 }
+                changed.width = rect.width
+                changed.height = rect.height
+                changed.x = min(changed.x, compiled.width - rect.width)
+                changed.y = min(changed.y, compiled.height - rect.height)
+                model.workspace.setEdits(sourceID, undoName: "Blur") {
+                    if $0.blurs.indices.contains(index) { $0.blurs[index] = changed }
+                }
+                return true
             }
         }
-        return images + blurs
+        var items = images + blurs
+        if let index = items.firstIndex(where: { $0.layer == preview.selectedLayer }) {
+            let selected = items.remove(at: index)
+            items.append(selected)
+        }
+        return items
     }
 
     @ViewBuilder
-    private var stillImage: some View {
-        if let still = preview.still {
+    private func stillImage(_ still: NSImage?) -> some View {
+        if let still {
             Image(nsImage: still)
                 .resizable()
                 .allowedDynamicRange(.high) // HDR stills as HDR on screens that can (D42); SDR stills are unaffected.
@@ -311,11 +382,10 @@ struct SourceDetailView: View {
     }
 
     @ViewBuilder
-    private var statusOverlay: some View {
-        let showsStill = preview.currentStillKey(model: model) != nil
-        if showsStill {
-            switch preview.stillState {
-            case .preparing where preview.still == nil:
+    private func statusOverlay(stillKey: PreviewModel.StillKey?, hasImage: Bool) -> some View {
+        if stillKey != nil {
+            switch preview.stillStatus(for: stillKey) {
+            case .preparing where !hasImage:
                 ProgressView("Preparing preview…").tint(.white).foregroundStyle(.white)
             case .preparing:
                 ProgressView().controlSize(.small).tint(.white)
@@ -333,6 +403,9 @@ struct SourceDetailView: View {
         if case .failed(let message) = preview.sampleState, preview.mode == .edited {
             Label(message, systemImage: "exclamationmark.triangle").previewBanner(.top)
         }
+        if let message = preview.layerMessage, preview.mode == .edited {
+            Label(message, systemImage: "exclamationmark.triangle").previewBanner(.bottom)
+        }
     }
 
     /// Still-frame scrubbing: source time (unplayable source or crop editing) or edited time.
@@ -345,7 +418,7 @@ struct SourceDetailView: View {
             if let compiled {
                 TimeScrubber(label: "Edited position", time: $preview.editedTime, duration: compiled.duration, step: step)
             } else if let reason = preview.editedUnavailableReason(model: model) {
-                Text(reason).font(.callout).foregroundStyle(.secondary)
+                Text(reason).font(.callout).foregroundStyle(.secondary).lineLimit(1).help(reason)
             }
         }
     }
@@ -394,11 +467,12 @@ struct TrimBar: View {
     let video: VideoProperties?
     /// Trim findings from the view's analysis.
     let issues: [ValidationIssue]
-    let playhead: () -> MediaTime?
+    let preview: PreviewModel
 
     private var trim: TimeRange? { draft.settings.edits.trim }
     private var start: MediaTime { trim?.start ?? .zero }
     private var end: MediaTime? { trim?.end ?? asset.duration }
+    private let sourceHelp = "Switch to Source to edit the trim."
 
     var body: some View {
         VStack(alignment: .leading, spacing: 4) {
@@ -418,6 +492,7 @@ struct TrimBar: View {
                     GridRow { endControls; Spacer(minLength: 0); clearButton }
                 }
             }
+            .disabled(!preview.canEditTrim)
             ForEach(issues) { IssueRow(issue: $0) }
         }
         // A Spacer in a Grid also stretches vertically; without this the trim bar takes height
@@ -425,23 +500,24 @@ struct TrimBar: View {
         .fixedSize(horizontal: false, vertical: true)
         .accessibilityElement(children: .contain)
         .accessibilityLabel("Trim")
+        .accessibilityHint(preview.canEditTrim ? "" : sourceHelp)
     }
 
     @ViewBuilder private var startControls: some View {
         Text("Start").foregroundStyle(.secondary).fixedSize()
         TimeField(label: "Start time", identifier: "trimStartField", time: start, step: MediaTime.stepFor(video), commit: setStart)
-        Button("Set Start", systemImage: "arrow.right.to.line") { if let time = playhead() { setStart(time) } }
+        Button("Set Start", systemImage: "arrow.right.to.line") { if let time = preview.trimPlayhead { setStart(time) } }
             .labelStyle(.iconOnly)
-            .help("Start the trim at the frame showing in the preview (I)")
+            .help(preview.canEditTrim ? "Start the trim at the playhead (I)" : sourceHelp)
             .accessibilityLabel("Set start to the current position")
     }
 
     @ViewBuilder private var endControls: some View {
         Text("End").foregroundStyle(.secondary).fixedSize()
         TimeField(label: "End time", identifier: "trimEndField", time: end, placeholder: "End", step: MediaTime.stepFor(video), commit: setEnd)
-        Button("Set End", systemImage: "arrow.left.to.line") { if let time = playhead() { setEnd(time) } }
+        Button("Set End", systemImage: "arrow.left.to.line") { if let time = preview.trimPlayhead { setEnd(time) } }
             .labelStyle(.iconOnly)
-            .help("End the trim at the frame showing in the preview; that frame is not included (O)")
+            .help(preview.canEditTrim ? "End the trim before the frame at the playhead (O)" : sourceHelp)
             .accessibilityLabel("Set end to the current position")
     }
 
@@ -455,19 +531,23 @@ struct TrimBar: View {
     }
 
     private var clearButton: some View {
-        Button { model.workspace.setTrim(sourceID, nil) } label: {
+        Button {
+            if preview.canEditTrim { model.workspace.setTrim(sourceID, nil) }
+        } label: {
             Text("Clear Trim").frame(minWidth: actionButtonLabelWidth)
         }
         .fixedSize() // A crowded row would otherwise squeeze it narrower than Convert below.
         .disabled(trim == nil)
+        .help(preview.canEditTrim ? "Remove the trim." : sourceHelp)
         .accessibilityIdentifier("clearTrimButton")
     }
 
-    private func setStart(_ time: MediaTime) { Self.setStart(time, model: model, sourceID: sourceID, asset: asset) }
-    private func setEnd(_ time: MediaTime) { Self.setEnd(time, model: model, sourceID: sourceID, asset: asset) }
+    private func setStart(_ time: MediaTime) { Self.setStart(time, preview: preview, model: model, sourceID: sourceID, asset: asset) }
+    private func setEnd(_ time: MediaTime) { Self.setEnd(time, preview: preview, model: model, sourceID: sourceID, asset: asset) }
 
     /// Static so the I and O keys (`SourceDetailView`) apply the same rules to the current draft.
-    static func setStart(_ time: MediaTime, model: AppModel, sourceID: String, asset: MediaAsset) {
+    static func setStart(_ time: MediaTime, preview: PreviewModel, model: AppModel, sourceID: String, asset: MediaAsset) {
+        guard preview.canEditTrim else { return }
         guard let end = model.workspace.draft(for: sourceID)?.settings.edits.trim?.end ?? asset.duration else {
             NSSound.beep() // Unknown length: choose an end first.
             return
@@ -475,7 +555,8 @@ struct TrimBar: View {
         store(TimeRange(start: time, end: end), model: model, sourceID: sourceID, asset: asset)
     }
 
-    static func setEnd(_ time: MediaTime, model: AppModel, sourceID: String, asset: MediaAsset) {
+    static func setEnd(_ time: MediaTime, preview: PreviewModel, model: AppModel, sourceID: String, asset: MediaAsset) {
+        guard preview.canEditTrim else { return }
         let start = model.workspace.draft(for: sourceID)?.settings.edits.trim?.start ?? .zero
         let clamped = asset.duration.map { min(time, $0) } ?? time
         store(TimeRange(start: start, end: clamped), model: model, sourceID: sourceID, asset: asset)

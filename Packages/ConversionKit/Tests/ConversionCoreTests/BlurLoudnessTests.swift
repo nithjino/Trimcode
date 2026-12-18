@@ -22,8 +22,8 @@ struct BlurLoudnessTests {
             $0.edits.blurs = [BlurRegion(x: 10, y: 20, width: 100, height: 50, strength: 2,
                                          interval: TimeRange(start: time("0.5"), end: time("1.5")))]
         })
-        #expect(try graphText(plan) == "[0:0]null[base];[base]split[bk0][bc0];[bc0]crop=100:50:10:20,boxblur=12:1[bb0];"
-                + "[bk0][bb0]overlay=x=10:y=20:enable='between(t,0.500000,1.500000)'[bl0];[bl0]null[vout];[0:1]anull[aout]")
+        #expect(try graphText(plan) == "[0:0]null[base];[base]split[bk0][bc0];[bc0]crop=100:50:10:20,boxblur=11:1[bb0];"
+                + "[bk0][bb0]overlay=x=10:y=20:enable='between(t,0.500000,1.500000)*lt(t,1.500000)'[bl0];[bl0]null[vout];[0:1]anull[aout]")
         #expect(plan.timeline?.blurs.count == 1)
     }
 
@@ -34,11 +34,12 @@ struct BlurLoudnessTests {
             $0.edits.overlays = [ImageOverlay(source: image, imageWidth: 10, imageHeight: 10, x: 0, y: 0, width: 10)]
         })
         let text = try graphText(plan)
-        #expect(text.contains("boxblur=10:1[bb0]") && text.contains("[bl0][ov0]overlay="), "blur first, image on top: \(text)")
+        #expect(text.contains("boxblur=9:1[bb0]") && text.contains("[bl0][ov0]overlay="), "blur first, image on top: \(text)")
     }
 
     @Test func radiusStaysWithinBoxblursLimit() {
-        #expect(BlurRegion(x: 0, y: 0, width: 8, height: 200, strength: 3).radius == 2)
+        #expect(BlurRegion(x: 0, y: 0, width: 8, height: 200, strength: 3).radius == 1)
+        #expect(BlurRegion(x: 0, y: 0, width: 80, height: 80, strength: 2).radius == 19)
         #expect(BlurRegion(x: 0, y: 0, width: 400, height: 400, strength: 1).radius == 10)
         #expect(BlurRegion(x: 0, y: 0, width: 400, height: 400, strength: 3).radius == 30)
     }

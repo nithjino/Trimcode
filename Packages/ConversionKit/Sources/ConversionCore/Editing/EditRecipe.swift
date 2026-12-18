@@ -104,6 +104,61 @@ public struct EditRecipe: Sendable, Hashable, Codable {
     public var ranges: [TimeRange] {
         segments.isEmpty ? (trim.map { [$0] } ?? []) : segments
     }
+
+    public enum Layer: Sendable, Hashable {
+        case blur(Int), image(Int), caption(Int)
+    }
+
+    public func shownRange(of layer: Layer, duration: MediaTime) -> TimeRange? {
+        let interval: TimeRange?
+        switch layer {
+        case .blur(let index):
+            guard blurs.indices.contains(index) else { return nil }
+            interval = blurs[index].interval
+        case .image(let index):
+            guard overlays.indices.contains(index) else { return nil }
+            interval = overlays[index].interval
+        case .caption(let index):
+            guard captions.indices.contains(index) else { return nil }
+            interval = captions[index].interval
+        }
+        return interval ?? TimeRange(start: .zero, end: duration)
+    }
+
+    public mutating func setShownRange(_ range: TimeRange, of layer: Layer) {
+        switch layer {
+        case .blur(let index): if blurs.indices.contains(index) { blurs[index].interval = range }
+        case .image(let index): if overlays.indices.contains(index) { overlays[index].interval = range }
+        case .caption(let index): if captions.indices.contains(index) { captions[index].interval = range }
+        }
+    }
+
+    /// Keep both halves at least one frame long. A timed layer and a whole-output layer
+    /// use the same bounds once the output duration is known.
+    public func splitting(_ layer: Layer, at time: MediaTime, duration: MediaTime, frame: MediaTime) -> EditRecipe? {
+        guard let range = shownRange(of: layer, duration: duration), time > range.start, time < range.end,
+              let before = TimeRange(start: range.start, end: time), before.duration >= frame,
+              let after = TimeRange(start: time, end: range.end), after.duration >= frame else { return nil }
+        var result = self
+        result.setShownRange(before, of: layer)
+        switch layer {
+        case .blur(let index): result.blurs.insert(blurs[index], at: index + 1)
+        case .image(let index): result.overlays.insert(overlays[index], at: index + 1)
+        case .caption(let index): result.captions.insert(captions[index], at: index + 1)
+        }
+        result.setShownRange(after, of: layer.following)
+        return result
+    }
+}
+
+extension EditRecipe.Layer {
+    public var following: Self {
+        switch self {
+        case .blur(let index): .blur(index + 1)
+        case .image(let index): .image(index + 1)
+        case .caption(let index): .caption(index + 1)
+        }
+    }
 }
 
 /// Offered playback speeds (exact rationals; section 6.3 step 5).

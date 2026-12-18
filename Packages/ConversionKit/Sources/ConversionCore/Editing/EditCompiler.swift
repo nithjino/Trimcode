@@ -426,6 +426,9 @@ public enum EditCompiler {
                                 editedDuration: edited, duration: duration, holdLastFrame: hold, trimsVideo: trimsVideo)
         plan.normalizeLoudness = normalizesLoudness
         plan.joined = edits.joinedClips
+        if edits.reverse, let rate = video.frameTiming.nominalRate {
+            plan.sourceFrameDuration = MediaTime(value: rate.denominator, timescale: rate.numerator)
+        }
         return plan
     }
 
@@ -438,6 +441,13 @@ public enum EditCompiler {
             guard let interval else { return }
             if interval.start.isNegative || interval.end > duration {
                 issues.block(.overlayInvalid, field, "\(name) must appear within the \(Timecode.format(duration)) output.", "Adjust its start and end times.")
+            }
+        }
+        func checkKeys(_ keys: [LayerKey], _ field: String, _ name: String) {
+            if keys.count > LayerKey.limit {
+                issues.block(.overlayInvalid, field, "\(name) allows up to \(LayerKey.limit) position keys.", "Remove a key before adding another.")
+            } else if !LayerKey.valid(keys) {
+                issues.block(.overlayInvalid, field, "\(name) needs distinct, ordered position key times.", "Remove the overlapping position keys.")
             }
         }
         var layers: [OverlayLayer] = []
@@ -455,24 +465,27 @@ public enum EditCompiler {
             if !(1...ResizeChoice.maximumSide).contains(overlay.width) || overlay.imageWidth < 1 || overlay.imageHeight < 1 {
                 issues.block(.overlayInvalid, field, "Image \(index + 1) needs a width between 1 and \(ResizeChoice.maximumSide) pixels.", "Choose another width.")
             }
-            if overlay.x < 0 || overlay.y < 0 || overlay.x >= frame.width || overlay.y >= frame.height {
+            if overlay.keyframes.isEmpty, overlay.x < 0 || overlay.y < 0 || overlay.x >= frame.width || overlay.y >= frame.height {
                 issues.block(.overlayInvalid, field, "Image \(index + 1) must start inside the \(frame.width) × \(frame.height) picture.", "Move it inside the picture.")
             }
             if !(0...1).contains(overlay.opacity) { issues.block(.overlayInvalid, field, "Image \(index + 1)'s opacity must be between 0 and 100%.", "Choose another opacity.") }
             checkInterval(overlay.interval, field, "Image \(index + 1)")
+            checkKeys(overlay.keyframes, field, "Image \(index + 1)")
             layers.append(OverlayLayer(content: .image(source: overlay.source), x: overlay.x, y: overlay.y, width: overlay.width,
-                                       height: overlay.height, opacity: overlay.opacity, interval: overlay.interval))
+                                       height: overlay.height, opacity: overlay.opacity, interval: overlay.interval,
+                                       keyframes: overlay.keyframes.isEmpty ? nil : overlay.keyframes))
         }
         for (index, blur) in edits.blurs.enumerated() {
             let field = "edits.blurs[\(index)]"
             if blur.width < BlurRegion.minimumSide || blur.height < BlurRegion.minimumSide {
                 issues.block(.overlayInvalid, field, "Blur \(index + 1) must be at least \(BlurRegion.minimumSide) × \(BlurRegion.minimumSide) pixels.", "Make it larger.")
-            }
-            if blur.x < 0 || blur.y < 0 || blur.x + blur.width > frame.width || blur.y + blur.height > frame.height {
+            } else if blur.width > frame.width || blur.height > frame.height
+                        || (blur.keyframes.isEmpty && (blur.x < 0 || blur.y < 0 || blur.x > frame.width - blur.width || blur.y > frame.height - blur.height)) {
                 issues.block(.overlayInvalid, field, "Blur \(index + 1) must lie inside the \(frame.width) × \(frame.height) picture.", "Move or resize it.")
             }
             if !BlurRegion.strengthRange.contains(blur.strength) { issues.block(.overlayInvalid, field, "Blur \(index + 1)'s strength isn't offered.", "Choose another strength.") }
             checkInterval(blur.interval, field, "Blur \(index + 1)")
+            checkKeys(blur.keyframes, field, "Blur \(index + 1)")
         }
         if !edits.blurs.isEmpty { requiredFilters.formUnion(["split", "crop", "boxblur", "overlay"]) }
         timeline.blurs = edits.blurs

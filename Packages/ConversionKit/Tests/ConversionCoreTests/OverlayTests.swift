@@ -8,6 +8,73 @@ import Testing
 /// user text or paths into filtergraph syntax.
 @Suite("Subtitles and overlays (M9)")
 struct OverlayTests {
+    @Test(arguments: [false, true]) func splittingPreservesAllLayerPropertiesAndOrder(timed: Bool) throws {
+        let image = SourceIdentity(path: "/i.png", resolvedPath: "/i.png", device: 1, inode: 1, size: 1, modificationTimeNanoseconds: 1)
+        let interval = timed ? range("0.5", "1.5") : nil
+        let keys = [LayerKey(time: time("0.5"), x: 0, y: 0), LayerKey(time: time("1.5"), x: 100, y: 100)]
+        var recipe = EditRecipe()
+        recipe.blurs = [BlurRegion(x: 0, y: 0, width: 40, height: 40, interval: interval, keyframes: keys),
+                        BlurRegion(x: 120, y: 0, width: 40, height: 40)]
+        recipe.overlays = [ImageOverlay(source: image, imageWidth: 10, imageHeight: 10, x: 0, y: 0, width: 10,
+                                       opacity: 0.5, interval: interval, keyframes: keys)]
+        recipe.captions = [Caption(text: "Hello", position: .top, color: .yellow, interval: interval)]
+        let duration = MediaTime.seconds(2), frame = MediaTime(value: 1, timescale: 30)!
+        for layer in [EditRecipe.Layer.blur(0), .image(0), .caption(0)] {
+            let split = try #require(recipe.splitting(layer, at: .seconds(1), duration: duration, frame: frame))
+            #expect(split.shownRange(of: layer, duration: duration) == range(timed ? "0.5" : "0", "1"))
+            #expect(split.shownRange(of: layer.following, duration: duration) == range("1", timed ? "1.5" : "2"))
+            #expect(recipe.splitting(layer, at: time(timed ? "0.51" : "0.01"), duration: duration, frame: frame) == nil)
+            #expect(recipe.splitting(layer, at: time(timed ? "1.49" : "1.99"), duration: duration, frame: frame) == nil)
+            #expect(recipe.splitting(layer, at: .seconds(2), duration: duration, frame: frame) == nil)
+            switch layer {
+            case .blur:
+                #expect(split.blurs[1].keyframes == keys && split.blurs[2] == recipe.blurs[1])
+            case .image:
+                #expect(split.overlays[1].source == image && split.overlays[1].opacity == 0.5 && split.overlays[1].keyframes == keys)
+            case .caption:
+                #expect(split.captions[1].text == "Hello" && split.captions[1].position == .top && split.captions[1].color == .yellow)
+            }
+        }
+    }
+
+    @Test func keyPositionsHoldInterpolateAndClamp() throws {
+        let first = LayerKey(time: .seconds(1), x: -20, y: 0)
+        let last = LayerKey(time: .seconds(3), x: 120, y: 30)
+        let third = LayerKey(time: .seconds(4), x: 0, y: 0)
+        func position(_ t: String, _ keys: [LayerKey]) -> (Int, Int) {
+            LayerKey.position(at: time(t), in: keys, x: 10, y: 5, maxX: 100, maxY: 20)
+        }
+        #expect(position("2", []) == (10, 5))
+        #expect(position("0", [first]) == (10, 5))
+        #expect(position("2", [first]) == (0, 0))
+        #expect(position("2", [first, last]) == (50, 15))
+        #expect(position("4", [first, last]) == (100, 20))
+        #expect(position("3.5", [first, last, third]) == (60, 15))
+        #expect(position("5", [first, last, third]) == (0, 0))
+
+        let frame = MediaTime(value: 1, timescale: 30)!
+        let moved = try #require(LayerKey.setting(LayerKey(time: time("1.01"), x: 4, y: 8), in: [first, last], within: frame))
+        #expect(moved == [LayerKey(time: .seconds(1), x: 4, y: 8), last])
+        let adjacent = LayerKey(time: MediaTime(value: 31, timescale: 30)!, x: 10, y: 20)
+        #expect(LayerKey.setting(adjacent, in: [first, last], within: frame) == [first, adjacent, last])
+        let full = (0..<LayerKey.limit).map { LayerKey(time: .seconds(Int64($0)), x: 4, y: 8) }
+        #expect(LayerKey.setting(LayerKey(time: .seconds(70), x: 4, y: 8), in: full, within: frame) == nil)
+        #expect(LayerKey.setting(LayerKey(time: .seconds(1), x: 9, y: 8), in: full, within: frame)?.count == LayerKey.limit)
+    }
+
+    @Test func positionExpressionsUseExactTimesAndDynamicBounds() {
+        let first = LayerKey(time: time("0.125"), x: -20, y: 0)
+        let second = LayerKey(time: time("0.875"), x: 120, y: 30)
+        let last = LayerKey(time: time("1.125"), x: 40, y: 20)
+        #expect(TimelineGraph.position(10, keys: [], axis: \.x, limit: "in_w-out_w") == "10")
+        #expect(TimelineGraph.position(10, keys: [first], axis: \.x, limit: "in_w-out_w")
+                == "'clip(round(if(lt(t,0.125000),10,-20)),0,max(0,in_w-out_w))'")
+        #expect(TimelineGraph.position(10, keys: [first, second], axis: \.x, limit: "in_w-out_w")
+                == "'clip(round(if(lt(t,0.125000),10,if(lt(t,0.875000),-20+(120-(-20))*(t-0.125000)/(0.875000-0.125000),120))),0,max(0,in_w-out_w))'")
+        let expression = TimelineGraph.position(5, keys: [first, second, last], axis: \.y, limit: "main_h-overlay_h")
+        #expect(expression.contains("if(lt(t,1.125000),30+(20-(30))*(t-0.875000)/(1.125000-0.875000),20)"))
+        #expect(expression.hasSuffix(",0,max(0,main_h-overlay_h))'"))
+    }
 
     /// av-basic with two text subtitle streams (2: English SRT, 3: Japanese ASS) and one bitmap (4).
     func subtitled(_ name: String = "av-basic") throws -> MediaAsset {
@@ -133,7 +200,7 @@ struct OverlayTests {
         #expect(FFmpegArguments.encode(plan, inputPath: "/in.mp4", outputPath: "/s/out.mp4") == nil, "captions must be rendered first")
         let arguments = try arguments(plan, assets: AuxiliaryAssets(captions: [0: "/s/caption-0.png"]))
         let graph = graph(arguments)
-        #expect(graph == "[0:0]null[base];[1:v]format=rgba,scale=320:240[ov0];[base][ov0]overlay=x=0:y=0:eof_action=repeat:enable='between(t,0.500000,1.500000)'[lay0];"
+        #expect(graph == "[0:0]null[base];[1:v]format=rgba,scale=320:240[ov0];[base][ov0]overlay=x=0:y=0:eof_action=repeat:enable='between(t,0.500000,1.500000)*lt(t,1.500000)'[lay0];"
                 + "[2:v]format=rgba,scale=40:20,colorchannelmixer=aa=0.5[ov1];[lay0][ov1]overlay=x=10:y=20:eof_action=repeat[lay1];[lay1]null[vout];[0:1]anull[aout]")
         // Paths are argument tokens; neither caption text nor names appear in the graph.
         #expect(arguments.contains("file:/s/caption-0.png") && arguments.contains("file:" + hostileImage))

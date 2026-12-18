@@ -14,22 +14,25 @@ struct TimeField: View {
     let step: TimeStep
     let commit: (MediaTime) -> Void
 
-    @State private var text = ""
+    @State private var input = Input()
     @FocusState private var focused: Bool
 
     var body: some View {
         HStack(spacing: 2) {
-            TextField(label, text: $text, prompt: Text(placeholder))
+            TextField(label, text: $input.text, prompt: Text(placeholder))
                 .labelsHidden()
                 .font(.body.monospacedDigit())
                 .frame(width: 92)
                 .multilineTextAlignment(.trailing)
                 .focused($focused)
-                .onSubmit(commitText)
+                .onSubmit {
+                    commitText()
+                    focused = false
+                }
                 .onChange(of: focused) { _, isFocused in
                     guard !isFocused else { return }
                     commitText()
-                    text = time.map(Timecode.format) ?? "" // "0.5" reads back as "0:00.500" once focus leaves.
+                    input.display(time)
                 }
                 .accessibilityLabel(label)
                 .accessibilityValue(time.map(Timecode.format) ?? placeholder)
@@ -41,24 +44,19 @@ struct TimeField: View {
                 .accessibilityHint("Steps by \(step.description)")
                 .help("Step by \(step.description)")
         }
-        .onAppear { text = time.map(Timecode.format) ?? "" }
-        // Never rewrite a focused field: replacing the field editor's text disturbs its undo
-        // grouping, and ⌘Z then no longer reaches draft edits (M5 UI finding).
-        .onChange(of: time) { _, newTime in if !focused { text = newTime.map(Timecode.format) ?? "" } }
+        .onAppear { input.display(time) }
+        .onChange(of: time) { _, newTime in
+            // End editing before updating the field so AppKit's text undo doesn't capture the change.
+            if focused { focused = false } else { input.display(newTime) }
+        }
     }
 
     private func commitText() {
-        let trimmed = text.trimmingCharacters(in: .whitespaces)
-        if trimmed.isEmpty || trimmed == time.map(Timecode.format) {
-            text = time.map(Timecode.format) ?? ""
-            return
+        switch input.takeEdit(currentTime: time) {
+        case .unchanged: break
+        case .invalid: NSSound.beep()
+        case .value(let time): commit(time)
         }
-        guard let parsed = Timecode.parse(trimmed) else {
-            NSSound.beep()
-            text = time.map(Timecode.format) ?? ""
-            return
-        }
-        commit(parsed)
     }
 
     private func nudge(by direction: Int64) {
@@ -66,6 +64,30 @@ struct TimeField: View {
         let delta = step.step.multiplied(by: Rational(direction, 1)!) ?? .zero
         guard let next = base.adding(delta) else { return }
         commit(max(next, .zero))
+    }
+
+    struct Input {
+        enum Edit: Equatable {
+            case unchanged, invalid, value(MediaTime)
+        }
+
+        var text = ""
+        private var displayedTime: MediaTime?
+        private var settledText = ""
+
+        mutating func display(_ time: MediaTime?) {
+            displayedTime = time
+            settledText = time.map(Timecode.format) ?? ""
+            text = settledText
+        }
+
+        mutating func takeEdit(currentTime: MediaTime?) -> Edit {
+            let value = text.trimmingCharacters(in: .whitespaces)
+            guard currentTime == displayedTime, !value.isEmpty, value != settledText else { return .unchanged }
+            settledText = value
+            guard let time = Timecode.parse(value) else { return .invalid }
+            return .value(time)
+        }
     }
 }
 
@@ -81,6 +103,7 @@ struct IntegerField: View {
     let commit: (Int) -> Void
 
     @State private var text = ""
+    @State private var committedText = ""
     @FocusState private var focused: Bool
 
     var body: some View {
@@ -100,14 +123,14 @@ struct IntegerField: View {
             .onChange(of: focused) { _, isFocused in
                 guard !isFocused else { return }
                 commitText()
-                text = String(value) // A value clamped back to the current one shows as it is; a change arrives via onChange.
+                display(value)
             }
-            .onAppear { text = String(value) }
+            .onAppear { display(value) }
             .onChange(of: value) { _, newValue in
                 if !focused {
-                    text = String(newValue)
+                    display(newValue)
                 } else if updatesWhileTyping, let number = validNumber, number != newValue {
-                    text = String(newValue) // Reflect a draft undo while the field has focus.
+                    display(newValue) // Reflect a draft undo while the field has focus.
                 }
             }
             .accessibilityLabel(label)
@@ -121,12 +144,20 @@ struct IntegerField: View {
     }
 
     private func commitText() {
+        // A moving playhead can change the displayed value without any new user input.
+        guard text != committedText else { return }
         guard let number = validNumber else {
             if text.trimmingCharacters(in: .whitespaces) != String(value) { NSSound.beep() }
-            text = String(value)
+            display(value)
             return
         }
+        committedText = text
         if !updatesWhileTyping, number != value { commit(number) }
+    }
+
+    private func display(_ number: Int) {
+        text = String(number)
+        committedText = text
     }
 }
 
@@ -235,13 +266,13 @@ struct LayerRectOverlay: View {
     }
 
     struct Item: Identifiable {
-        var layer: PreviewModel.Layer
+        var layer: EditRecipe.Layer
         var label: String
         var rect: CropRect
         var content: Content
         var minimumSide: Int
-        var commit: (CropRect) -> Void
-        var id: PreviewModel.Layer { layer }
+        var commit: (CropRect, CropRect) -> Bool
+        var id: EditRecipe.Layer { layer }
         /// Image overlays keep their shape: only the bottom-right handle, which sets the width.
         var keepsAspect: Bool { if case .image = content { true } else { false } }
     }
@@ -249,11 +280,12 @@ struct LayerRectOverlay: View {
     let items: [Item]
     let pictureWidth: Int
     let pictureHeight: Int
+    let selected: EditRecipe.Layer?
     let drag: PreviewModel.LayerDrag?
-    let begin: (PreviewModel.Layer) -> Void
+    let begin: (EditRecipe.Layer) -> Void
     let end: (_ changed: Bool) -> Void
 
-    @State private var live: (layer: PreviewModel.Layer, start: CropRect, rect: CropRect)?
+    @State private var live: (layer: EditRecipe.Layer, start: CropRect, rect: CropRect)?
 
     var body: some View {
         GeometryReader { proxy in
@@ -268,16 +300,25 @@ struct LayerRectOverlay: View {
                     let shown = shownRect(item)
                     let rect = PreviewGeometry.viewRect(for: shown, content: content, pictureWidth: pictureWidth, pictureHeight: pictureHeight)
                     Rectangle()
-                        .strokeBorder(.white, style: StrokeStyle(lineWidth: 1.5, dash: item.keepsAspect ? [] : [5, 3]))
+                        .strokeBorder(selected == item.layer ? Color.accentColor : .white,
+                                      style: StrokeStyle(lineWidth: 1.5, dash: item.keepsAspect ? [] : [5, 3]))
                         .background(Color.white.opacity(0.001)) // Hit-testable interior.
                         .frame(width: max(rect.width, 1), height: max(rect.height, 1))
+                        .overlay(alignment: .topLeading) {
+                            Text(item.label).font(.caption2.weight(.semibold))
+                                .padding(.horizontal, 4).padding(.vertical, 2)
+                                .foregroundStyle(.white).background(.black.opacity(0.75))
+                                .fixedSize().allowsHitTesting(false).accessibilityHidden(true)
+                        }
                         .offset(x: rect.x, y: rect.y)
                         .gesture(dragGesture(item, handle: .body, scale: scale))
                         .help("Drag to move \(item.label.lowercased())")
-                        .accessibilityElement()
+                        .accessibilityElement(children: .ignore)
                         .accessibilityLabel(item.label)
                         .accessibilityValue("\(shown.width) by \(shown.height) pixels at \(shown.x), \(shown.y)")
                         .accessibilityHint("Use its fields in the inspector to change it precisely.")
+                        .accessibilityAddTraits(selected == item.layer ? .isSelected : [])
+                        .accessibilityIdentifier("previewLayer-\(item.label)")
                     ForEach(handles(item), id: \.self) { handle in
                         let point = corner(handle, of: rect)
                         Circle()
@@ -359,8 +400,10 @@ struct LayerRectOverlay: View {
                 live = (item.layer, start, rect)
             }
             .onEnded { _ in
-                let changed = live.map { $0.layer == item.layer && $0.rect != item.rect } ?? false
-                if changed, let live { item.commit(live.rect) }
+                var changed = false
+                if let live, live.layer == item.layer, live.rect != live.start {
+                    changed = item.commit(live.rect, live.start)
+                }
                 live = nil
                 end(changed)
             }

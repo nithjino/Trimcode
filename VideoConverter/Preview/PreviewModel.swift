@@ -60,6 +60,7 @@ final class PreviewModel {
     let sourceID: String
     let sourceURL: URL
     var mode: Mode = .source
+    private var jumpingToEdited = false
     var cropEditing = false
     private(set) var playability: Playability = .checking
     private(set) var player: AVPlayer?
@@ -67,12 +68,14 @@ final class PreviewModel {
     var sourceTime: MediaTime = .zero
     /// Position on the edited (output) timeline.
     var editedTime: MediaTime = .zero
-    private(set) var still: NSImage?
-    private(set) var stillKey: StillKey?
-    private(set) var stillState: StillState = .idle
+    private var sourceStill: (key: StillKey, image: NSImage)?
+    private var editedStill: (key: StillKey, image: NSImage)?
+    private var stillState: StillState = .idle
+    private var stillStateKey: StillKey?
     private(set) var sample: Sample?
     private(set) var sampleState: StillState = .idle
     @ObservationIgnored private var sampleTask: Task<Void, Never>?
+    @ObservationIgnored private var pendingSourceSeek: (id: UUID, time: MediaTime)?
 
     init(sourceID: String, sourceURL: URL) {
         self.sourceID = sourceID
@@ -81,10 +84,14 @@ final class PreviewModel {
 
     // MARK: Source playback
 
+    var canEditTrim: Bool { mode == .source }
+    var trimPlayhead: MediaTime? { canEditTrim ? currentSourceTime : nil }
+
     func loadPlayer() async {
         let asset = AVURLAsset(url: sourceURL)
         if (try? await asset.load(.isPlayable)) == true {
             player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+            if sourceTime != .zero { seekSource(to: sourceTime) }
             playability = .playable
         } else {
             playability = .unplayable
@@ -93,17 +100,118 @@ final class PreviewModel {
 
     /// The source time under the playhead in the current mode, for "Set Start/End".
     func playheadSourceTime(edits: CompiledEdits?) -> MediaTime? {
-        switch mode {
-        case .source:
-            if cropEditing || playability != .playable { return sourceTime }
-            return player?.currentTime().mediaTime
-        case .edited:
-            guard let edits else { return nil }
-            if let sample, let time = sample.player.currentTime().mediaTime, let edited = sample.window.start.adding(time) {
-                return PreviewArguments.sourceTime(forEdited: min(edited, sample.window.end), edits: edits)
-            }
-            return PreviewArguments.sourceTime(forEdited: editedTime, edits: edits)
+        if cropEditing || mode == .source { return currentSourceTime }
+        return edits.flatMap { PreviewArguments.sourceTime(forEdited: currentEditedTime, edits: $0) }
+    }
+
+    func playheadEditedTime(edits: CompiledEdits?, observingPlayback: Bool = false) -> MediaTime? {
+        guard let edits else { return nil }
+        let playbackTime = if observingPlayback, let observedPlayback, observedPlayback.player === playheadPlayer {
+            Optional(observedPlayback.time)
+        } else {
+            nil as MediaTime?
         }
+        let time = if mode == .source || cropEditing {
+            (playbackTime ?? currentSourceTime).map { PreviewArguments.editedTime(forSource: $0, edits: edits) }
+        } else if let sample, let playbackTime, let time = sample.window.start.adding(playbackTime) {
+            Optional(min(time, sample.window.end))
+        } else {
+            Optional(currentEditedTime)
+        }
+        return time.flatMap { PreviewArguments.isWithinOutput($0, edits: edits) ? $0 : nil }
+    }
+
+    func carryPlayhead(from old: Mode, edits: CompiledEdits?, video: VideoProperties?) {
+        if old == .source, jumpingToEdited {
+            jumpingToEdited = false
+            return
+        }
+        guard let edits else { return }
+        switch old {
+        case .source:
+            guard let time = currentSourceTime else { return }
+            let mapped = PreviewArguments.editedTime(forSource: time, edits: edits)
+            if playability != .playable, mapped != edits.duration {
+                editedTime = mapped
+            } else {
+                let step = Self.editedFrameStep(edits: edits, video: video)
+                editedTime = PreviewArguments.editedTime(forSource: time, edits: edits, snappingTo: step)
+            }
+        case .edited:
+            if let time = PreviewArguments.sourceTime(forEdited: currentEditedTime, edits: edits) {
+                seekSource(to: time)
+            }
+        }
+    }
+
+    func showEdited(at time: MediaTime) {
+        closeSample()
+        cropEditing = false
+        editedTime = time
+        if mode != .edited {
+            jumpingToEdited = true
+            mode = .edited
+        }
+    }
+
+    static func editedFrameStep(edits: CompiledEdits?, video: VideoProperties?) -> MediaTime {
+        if case .frameRate(let rate) = edits?.frameRateFilter,
+           let frame = MediaTime(value: rate.denominator, timescale: rate.numerator) { return frame }
+        let sourceStep = MediaTime.stepFor(video).step
+        guard let speed = edits?.timeline?.speed, let inverse = Rational(speed.denominator, speed.numerator) else { return sourceStep }
+        return sourceStep.multiplied(by: inverse) ?? sourceStep
+    }
+
+    private var currentSourceTime: MediaTime? {
+        if cropEditing || playability != .playable { return sourceTime }
+        return pendingSourceSeek?.time ?? player?.currentTime().mediaTime
+    }
+
+    var playheadPlayer: AVPlayer? {
+        if cropEditing { return nil }
+        return mode == .source ? player : sample?.player
+    }
+
+    private var observedPlayback: (player: AVPlayer, time: MediaTime)?
+
+    /// Keep inspector actions in step with a moving playhead without requesting preview frames.
+    func observePlayback() async {
+        guard let player = playheadPlayer else { return }
+        let (times, continuation) = AsyncStream<CMTime>.makeStream(bufferingPolicy: .bufferingNewest(1))
+        let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) {
+            continuation.yield($0)
+        }
+        defer { player.removeTimeObserver(token) }
+        for await time in times {
+            if let mediaTime = time.mediaTime, player === playheadPlayer { observedPlayback = (player, mediaTime) }
+        }
+        if observedPlayback?.player === player, player !== playheadPlayer { observedPlayback = nil }
+    }
+
+    var currentEditedTime: MediaTime {
+        if let sample, let time = sample.player.currentTime().mediaTime, let position = sample.window.start.adding(time) {
+            return min(position, sample.window.end)
+        }
+        return editedTime
+    }
+
+    private func seekSource(to time: MediaTime) {
+        sourceTime = time
+        guard let player, let target = Self.sourceSeekTarget(time, current: player.currentTime(),
+                                                              pending: pendingSourceSeek?.time) else { return }
+        let id = UUID()
+        pendingSourceSeek = (id, time)
+        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+            Task { @MainActor in
+                if self?.pendingSourceSeek?.id == id { self?.pendingSourceSeek = nil }
+            }
+        }
+    }
+
+    static func sourceSeekTarget(_ time: MediaTime, current: CMTime, pending: MediaTime?) -> CMTime? {
+        guard time != (pending ?? current.mediaTime) else { return nil }
+        return Int32(exactly: time.timescale).map { CMTime(value: time.value, timescale: $0) }
+            ?? CMTime(seconds: time.seconds, preferredTimescale: 1_000_000_000)
     }
 
     func pause() {
@@ -123,13 +231,17 @@ final class PreviewModel {
     /// The still the view should show now, or `nil` when none applies (AVPlayer source playback).
     func currentStillKey(model: AppModel) -> StillKey? {
         guard let draft = model.workspace.draft(for: sourceID) else { return nil }
+        let compiled = mode == .edited && !cropEditing && sample == nil ? model.analysis(for: sourceID)?.compiledEdits : nil
+        let video = model.workspace.source(sourceID)?.asset.flatMap { draft.settings.selectedVideo(in: $0)?.video }
         return Self.stillKey(draft: draft, mode: mode, cropEditing: cropEditing, playability: playability, showingSample: sample != nil,
-                             sourceTime: sourceTime, editedTime: editedTime, toolchain: model.toolState.snapshot?.fingerprint)
+                             sourceTime: sourceTime, editedTime: editedTime, toolchain: model.toolState.snapshot?.fingerprint,
+                             compiled: compiled, video: video)
     }
 
     /// What the still depends on in this state (pure, so the rules are testable).
     static func stillKey(draft: ConversionDraft, mode: Mode, cropEditing: Bool, playability: Playability, showingSample: Bool,
-                         sourceTime: MediaTime, editedTime: MediaTime, toolchain: ToolchainFingerprint?) -> StillKey? {
+                         sourceTime: MediaTime, editedTime: MediaTime, toolchain: ToolchainFingerprint?,
+                         compiled: CompiledEdits? = nil, video: VideoProperties? = nil) -> StillKey? {
         let track = draft.settings.videoStreamIndex
         if cropEditing { return StillKey(content: .source(sourceTime), draftRevision: 0, videoStreamIndex: track, toolchain: toolchain) }
         switch mode {
@@ -138,26 +250,37 @@ final class PreviewModel {
             return StillKey(content: .source(sourceTime), draftRevision: 0, videoStreamIndex: track, toolchain: toolchain)
         case .edited:
             guard !showingSample else { return nil }
+            if let compiled, let video, let time = PreviewArguments.unchangedSourceTime(forEdited: editedTime, edits: compiled, video: video) {
+                return StillKey(content: .source(time), draftRevision: 0, videoStreamIndex: track, toolchain: toolchain)
+            }
             return StillKey(content: .edited(editedTime), draftRevision: draft.revision, videoStreamIndex: track, toolchain: toolchain)
         }
+    }
+
+    func still(for key: StillKey?) -> NSImage? {
+        guard let key, let cached = key.content.isEdited ? editedStill : sourceStill,
+              cached.key.videoStreamIndex == key.videoStreamIndex, cached.key.toolchain == key.toolchain else { return nil }
+        return cached.image
+    }
+
+    func stillStatus(for key: StillKey?) -> StillState {
+        guard let key else { return .idle }
+        if key == (key.content.isEdited ? editedStill : sourceStill)?.key { return .ready }
+        return key == stillStateKey ? stillState : .idle
     }
 
     /// Debounced generation for `key`; the calling `.task(id:)` cancels it when the key changes.
     func refreshStill(_ key: StillKey?, model: AppModel) async {
         guard let key else { return }
-        if key == stillKey, still != nil { return }
+        if stillStatus(for: key) == .ready { return }
         try? await Task.sleep(for: .milliseconds(200)) // Debounce: no work while scrubbing continuously.
         guard !Task.isCancelled else { return }
         // Compiled once for both the arguments and the accessory files they read.
         let edits = key.content.isEdited ? model.analysis(for: sourceID)?.compiledEdits : nil
+        stillStateKey = key
         guard let arguments = stillArguments(key, edits: edits, model: model) else {
             stillState = .failed(editedUnavailableReason(model: model) ?? "There is no frame at this position.")
             return
-        }
-        // A source still must never stand in for an edited one (or the reverse), nor one track's
-        // frame for another's, while loading.
-        if let shown = stillKey, shown.content.isEdited != key.content.isEdited || shown.videoStreamIndex != key.videoStreamIndex {
-            still = nil
         }
         stillState = .preparing
         let result = await model.preview(sourceID, kind: .still, edits: edits, arguments: arguments)
@@ -169,9 +292,12 @@ final class PreviewModel {
             let data = await Self.read(url)
             guard !Task.isCancelled, key == currentStillKey(model: model) else { return }
             let video = stillVideo(key.videoStreamIndex, edited: key.content.isEdited, model: model)
-            still = data.flatMap { Self.still($0, video: video) }
-            stillKey = key
-            stillState = still == nil ? .failed("The preview image could not be read.") : .ready
+            if let image = data.flatMap({ Self.still($0, video: video) }) {
+                if key.content.isEdited { editedStill = (key, image) } else { sourceStill = (key, image) }
+                stillState = .ready
+            } else {
+                stillState = .failed("The preview image could not be read.")
+            }
             if layerDrag?.released == true { layerDrag = nil }
         case .failure(.canceled):
             break
@@ -303,16 +429,11 @@ final class PreviewModel {
         return picture
     }
 
-    enum Layer: Hashable {
-        case image(Int)
-        case blur(Int)
-    }
-
     /// A layer being dragged on the edited still (decision D31). `base` is the same still
     /// without that layer, so the view draws the layer itself where the pointer is. After the
     /// drag ends (`released`) the composite stays until the new edited still is ready.
     struct LayerDrag {
-        var layer: Layer
+        var layer: EditRecipe.Layer
         var base: NSImage?
         /// The overlay's own picture, for an image layer.
         var image: NSImage?
@@ -320,11 +441,15 @@ final class PreviewModel {
     }
 
     private(set) var layerDrag: LayerDrag?
+    var selectedLayer: EditRecipe.Layer?
+    var layerMessage: String?
     /// The last Save Frame (D33).
     private(set) var savedFrame: SavedFrame?
     @ObservationIgnored private var layerDragTask: Task<Void, Never>?
 
-    func beginLayerDrag(_ layer: Layer, model: AppModel) {
+    func beginLayerDrag(_ layer: EditRecipe.Layer, model: AppModel) {
+        selectedLayer = layer
+        layerMessage = nil
         layerDragTask?.cancel()
         layerDrag = LayerDrag(layer: layer)
         guard let key = currentStillKey(model: model), case .edited(let time) = key.content,
@@ -342,6 +467,8 @@ final class PreviewModel {
             guard timeline.overlays.indices.contains(position), draft.settings.edits.overlays.indices.contains(image) else { return }
             timeline.overlays.remove(at: position)
             imagePath = draft.settings.edits.overlays[image].source.path
+        case .caption:
+            return
         }
         edits.timeline = timeline
         let base = edits
@@ -416,7 +543,10 @@ final class PreviewModel {
 
     /// Edits invalidate a sample: it showed the previous edit.
     func draftChanged() {
-        if sample != nil || sampleState == .preparing { closeSample() }
+        if sample != nil || sampleState == .preparing {
+            editedTime = currentEditedTime
+            closeSample()
+        }
     }
     // MARK: Save Frame (D33)
 
@@ -434,11 +564,7 @@ final class PreviewModel {
             guard let time = playheadSourceTime(edits: nil) else { return nil }
             return StillKey(content: .source(time), draftRevision: 0, videoStreamIndex: track, toolchain: toolchain)
         }
-        var time = editedTime
-        if let sample, let played = sample.player.currentTime().mediaTime, let edited = sample.window.start.adding(played) {
-            time = min(edited, sample.window.end)
-        }
-        return StillKey(content: .edited(time), draftRevision: draft.revision, videoStreamIndex: track, toolchain: toolchain)
+        return StillKey(content: .edited(currentEditedTime), draftRevision: draft.revision, videoStreamIndex: track, toolchain: toolchain)
     }
 
     /// Why Save Frame is unavailable now, or `nil`.
@@ -482,7 +608,8 @@ final class PreviewModel {
             savedFrame = .failed(error.description)
         }
         // The shared preview service retires older work, so a still this interrupted is made again.
-        if stillState == .preparing { await refreshStill(currentStillKey(model: model), model: model) }
+        let keyAfterSave = currentStillKey(model: model)
+        if stillStatus(for: keyAfterSave) == .preparing { await refreshStill(keyAfterSave, model: model) }
     }
 
     /// The frame as a PNG carrying the ICC profile of `displayColorSpace(video)`, so other apps

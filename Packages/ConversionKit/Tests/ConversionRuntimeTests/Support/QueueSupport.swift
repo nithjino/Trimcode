@@ -18,11 +18,12 @@ enum QueueFixtures {
     }
 
     /// `source` must exist (its identity is read); the plan writes to `destination`.
-    static func job(source: String, destination: String, name: String? = nil) throws -> QueueJob {
+    static func job(source: String, destination: String, name: String? = nil, edit: (inout ConversionDraft.Settings) -> Void = { _ in }) throws -> QueueJob {
         let document = try JSONDecoder().decode(ProbeDocument.self, from: Data(contentsOf: probeURL))
         let asset = try ProbeNormalizer.normalize(document, id: "asset-\(UUID().uuidString)", source: try MediaInspector.identity(of: source))
         var draft = ConversionDraft.make(for: asset, outputDirectory: destination)
         if let name { draft.edit { $0.outputFileName = name } }
+        draft.edit(edit)
         guard case .planned(let plan) = Planner.plan(draft, in: Planner.Context(asset: asset, toolchain: toolchain, capabilities: nil),
                                                      planID: UUID().uuidString) else {
             throw PlanningFixtures.Failure("av-basic did not plan")

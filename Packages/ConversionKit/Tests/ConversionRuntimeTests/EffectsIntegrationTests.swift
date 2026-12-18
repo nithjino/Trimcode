@@ -183,6 +183,14 @@ struct EffectsIntegrationTests: IntegrationSuite {
         let order = try await frames(export.path)
         #expect(order.count == 60 && near(order.first ?? -9, 59) && near(order.last ?? -9, 0), "\(order.prefix(3))…\(order.suffix(3))")
         #expect(zip(order, order.dropFirst()).allSatisfy { $0 >= $1 }, "descending")
+        let reversed = try #require(export.plan.timeline)
+        for (index, actual) in order.enumerated() {
+            let edited = MediaTime(value: Int64(index), timescale: 30)!
+            let source = try #require(reversed.sourceTime(forEdited: edited))
+            #expect(source == MediaTime(value: Int64(59 - index), timescale: 30))
+            #expect(near(actual, Int((source.seconds * 30).rounded())))
+            #expect(reversed.editedTime(forSource: source) == edited)
+        }
 
         // 60 s of 720p would buffer about 2.5 GB: refused before anything runs.
         let long = try await MediaInspector(runner: runner).inspect(path: PlanningFixtures.path("long-av"), ffprobePath: tools.ffprobePath, assetID: "long")

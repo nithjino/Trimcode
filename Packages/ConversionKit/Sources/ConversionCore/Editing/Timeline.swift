@@ -55,6 +55,8 @@ public struct TimelinePlan: Sendable, Hashable, Codable {
     public var burnIn: BurnInPlan?
     /// Whole videos joined after the segments, one input each (D34).
     public var joined: [JoinedClip] = []
+    /// Nominal source frame duration used to locate the first reversed frame.
+    public var sourceFrameDuration: MediaTime?
 
     /// Inputs read into the concat: the segments, then the joined videos.
     public var readInputs: Int { segments.count + joined.count }
@@ -95,6 +97,58 @@ public struct TimelinePlan: Sendable, Hashable, Codable {
             start = end
         }
         return nil
+    }
+
+    public func sourceTime(forEdited time: MediaTime) -> MediaTime? {
+        guard time >= .zero, time < duration, holdLastFrame == nil || time < editedDuration,
+              let concat = time.multiplied(by: speed) else { return nil }
+        var offset = concat
+        if reverse {
+            let frame = concat.roundedDown(to: sourceFrameDuration ?? .tenthOfASecond) ?? concat
+            offset = max(.zero, reverseOrigin.subtracting(frame) ?? .zero)
+        }
+        for segment in segments {
+            if offset < segment.duration { return segment.start.adding(offset) }
+            guard let remaining = offset.subtracting(segment.duration) else { return nil }
+            offset = remaining
+        }
+        return nil // Joined clip.
+    }
+
+    public func editedTime(forSource time: MediaTime, snappingTo outputStep: MediaTime? = nil) -> MediaTime {
+        guard let inverse = Rational(speed.denominator, speed.numerator) else { return duration }
+        let origin = reverse ? reverseOrigin : .zero
+        let inputStep = reverse ? (sourceFrameDuration ?? .tenthOfASecond) : outputStep?.multiplied(by: speed)
+        func outputTime(_ concat: MediaTime) -> MediaTime? {
+            let position = reverse ? max(.zero, origin.subtracting(concat) ?? .zero) : concat
+            return position.multiplied(by: inverse)
+        }
+        var offset = MediaTime.zero
+        var first: MediaTime?
+        var next: (source: MediaTime, edited: MediaTime)?
+        for segment in segments {
+            if segment.contains(time), let within = time.subtracting(segment.start),
+               let concat = offset.adding(inputStep.flatMap { within.roundedDown(to: $0) } ?? within),
+               let edited = outputTime(concat) {
+                if !reverse { return min(edited, duration) }
+                first = min(first ?? edited, edited)
+            } else if time < segment.start, let edited = outputTime(offset) {
+                if next.map({ (segment.start, edited) < ($0.source, $0.edited) }) ?? true {
+                    next = (segment.start, edited)
+                }
+            }
+            guard let end = offset.adding(segment.duration) else { break }
+            offset = end
+        }
+        return min(first ?? next?.edited ?? duration, duration)
+    }
+
+    private var reverseOrigin: MediaTime {
+        // Loop Video to Audio has already repeated the reads, and reverse flips all of them.
+        let length = (segments.map(\.duration) + joined.map(\.duration)).reduce(MediaTime.zero) { total, part in
+            total.adding(part) ?? total
+        }
+        return max(.zero, length.subtracting(sourceFrameDuration ?? .tenthOfASecond) ?? .zero)
     }
 
     public init(segments: [TimeRange], speed: Rational, reverse: Bool, audio: Audio, fadeIn: MediaTime?, fadeOut: MediaTime?,
@@ -210,11 +264,12 @@ public enum TimelineGraph {
                 var below = "[base]"
                 for (index, blur) in timeline.blurs.enumerated() {
                     chains.append(below + "split[bk\(index)][bc\(index)]")
-                    chains.append("[bc\(index)]crop=\(blur.width):\(blur.height):\(blur.x):\(blur.y),boxblur=\(blur.radius):1[bb\(index)]")
-                    var overlay = "overlay=x=\(blur.x):y=\(blur.y)"
-                    if let interval = blur.interval {
-                        overlay += ":enable='between(t,\(seconds(interval.start)),\(seconds(interval.end)))'"
-                    }
+                    let cropX = position(blur.x, keys: blur.keyframes, axis: \.x, limit: "in_w-out_w")
+                    let cropY = position(blur.y, keys: blur.keyframes, axis: \.y, limit: "in_h-out_h")
+                    chains.append("[bc\(index)]crop=\(blur.width):\(blur.height):\(cropX):\(cropY),boxblur=\(blur.radius):1[bb\(index)]")
+                    let x = position(blur.x, keys: blur.keyframes, axis: \.x, limit: "main_w-overlay_w")
+                    let y = position(blur.y, keys: blur.keyframes, axis: \.y, limit: "main_h-overlay_h")
+                    let overlay = "overlay=x=\(x):y=\(y)" + enable(blur.interval)
                     chains.append("[bk\(index)][bb\(index)]" + overlay + "[bl\(index)]")
                     below = "[bl\(index)]"
                 }
@@ -222,10 +277,9 @@ public enum TimelineGraph {
                     var prepare = ["format=rgba", "scale=\(layer.width):\(layer.height)"]
                     if layer.opacity < 1 { prepare.append("colorchannelmixer=aa=" + decimal(opacity: layer.opacity)) }
                     chains.append("[\(timeline.overlayInput(index)):v]" + prepare.joined(separator: ",") + "[ov\(index)]")
-                    var overlay = "overlay=x=\(layer.x):y=\(layer.y):eof_action=repeat"
-                    if let interval = layer.interval {
-                        overlay += ":enable='between(t,\(seconds(interval.start)),\(seconds(interval.end)))'"
-                    }
+                    let x = position(layer.x, keys: layer.keyframes ?? [], axis: \.x, limit: "main_w-overlay_w")
+                    let y = position(layer.y, keys: layer.keyframes ?? [], axis: \.y, limit: "main_h-overlay_h")
+                    let overlay = "overlay=x=\(x):y=\(y):eof_action=repeat" + enable(layer.interval)
                     chains.append(below + "[ov\(index)]" + overlay + "[lay\(index)]")
                     below = "[lay\(index)]"
                 }
@@ -300,6 +354,23 @@ public enum TimelineGraph {
     }
 
     static func seconds(_ time: MediaTime) -> String { Timecode.ffmpegSeconds(time) }
+
+    private static func enable(_ interval: TimeRange?) -> String {
+        guard let interval else { return "" }
+        let end = seconds(interval.end)
+        return ":enable='between(t,\(seconds(interval.start)),\(end))*lt(t,\(end))'"
+    }
+
+    static func position(_ base: Int, keys: [LayerKey], axis: KeyPath<LayerKey, Int>, limit: String) -> String {
+        guard let first = keys.first, let last = keys.last else { return String(base) }
+        var expression = String(last[keyPath: axis])
+        for (from, to) in zip(keys, keys.dropFirst()).reversed() {
+            let start = seconds(from.time), end = seconds(to.time)
+            let a = from[keyPath: axis], b = to[keyPath: axis]
+            expression = "if(lt(t,\(end)),\(a)+(\(b)-(\(a)))*(t-\(start))/(\(end)-\(start)),\(expression))"
+        }
+        return "'clip(round(if(lt(t,\(seconds(first.time))),\(base),\(expression))),0,max(0,\(limit)))'"
+    }
 
     /// Opacity as a decimal with at most three digits (0.000…1.000).
     static func decimal(opacity: Double) -> String {

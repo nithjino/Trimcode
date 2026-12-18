@@ -121,7 +121,7 @@ public struct RecoveryNote: Sendable, Hashable, Identifiable {
 /// The saved queue (schema-versioned; section 9.3).
 public struct QueueSnapshot: Sendable, Hashable, Codable {
     /// 2: edits gained `blurs` and `normalizeLoudness` (decision D29).
-    public static let currentSchemaVersion = 4
+    public static let currentSchemaVersion = 5
 
     public var schemaVersion: Int
     public var jobs: [QueueJob]
@@ -200,12 +200,9 @@ public struct QueueStore: Sendable {
         return Loaded(jobs: jobs, paused: lossy.paused ?? false, notes: notes)
     }
 
-    /// Version 1 → 2: every edit recipe and timeline plan gets the D29 fields at their defaults
-    /// (no blurs, loudness unchanged). Both are the only saved types with a `fadeAudio` key
-    /// (`rangeConversion` would also match a `VideoFilter` case).
     /// Version 1 → 2 added `blurs` and `normalizeLoudness` (D29); 2 → 3 added `joinedClips` and
-    /// `joined` (D34); 3 → 4 added `toneMapHDR` (D41). Every edit recipe and timeline plan (the objects with `fadeAudio`) gets each
-    /// missing field at its default; the decoder ignores the one that belongs to the other type.
+    /// `joined` (D34); 3 → 4 added `toneMapHDR` (D41). Recipes and timelines have `fadeAudio`.
+    /// Version 4 → 5 gives blur and image layers an empty list of position keys (D45).
     static func migrate(_ data: Data) -> Data? {
         func migrate(_ value: Any) -> Any {
             if let array = value as? [Any] { return array.map(migrate) }
@@ -217,6 +214,9 @@ public struct QueueStore: Sendable {
                 if object["joinedClips"] == nil { object["joinedClips"] = [Any]() }
                 if object["joined"] == nil { object["joined"] = [Any]() }
                 if object["toneMapHDR"] == nil { object["toneMapHDR"] = false }
+            }
+            if object["keyframes"] == nil, object["x"] != nil, object["strength"] != nil || object["imageWidth"] != nil {
+                object["keyframes"] = [Any]()
             }
             return object
         }
