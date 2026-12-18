@@ -1,0 +1,38 @@
+import AppKit
+
+/// Finder integration for completed outputs and destination choice.
+@MainActor
+enum FinderActions {
+    static func open(_ path: String) {
+        NSWorkspace.shared.open(URL(filePath: path))
+    }
+
+    static func reveal(_ path: String) {
+        NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
+    }
+
+    /// Puts the file itself on the pasteboard, so pasting into Messages or a chat attaches it.
+    static func copy(_ path: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.writeObjects([URL(filePath: path) as NSURL])
+    }
+}
+
+@MainActor
+enum DestinationPanel {
+    /// Lets the person choose (or create) a destination folder.
+    static func choose(startingAt directory: String?) -> String? {
+        FilePanel.choose(title: "Choose Destination", directories: true, canCreateDirectories: true,
+                         startingAt: directory.map { URL(filePath: $0, directoryHint: .isDirectory) })?.path(percentEncoded: false)
+    }
+}
+
+@MainActor
+enum SourcePanel {
+    /// Lets the person find a moved or renamed source video ("Locate File…").
+    static func choose(startingAt path: String) -> URL? {
+        let folder = (path as NSString).deletingLastPathComponent
+        return FilePanel.choose(title: "Locate Video", message: "Choose “\((path as NSString).lastPathComponent)” at its new location.",
+                                startingAt: FileManager.default.fileExists(atPath: folder) ? URL(filePath: folder, directoryHint: .isDirectory) : nil)
+    }
+}

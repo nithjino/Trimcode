@@ -1,0 +1,149 @@
+import ConversionCore
+import Darwin
+import Foundation
+import Testing
+@testable import ConversionRuntime
+
+@Suite("Output area")
+struct OutputAreaTests {
+    let area = OutputArea(minimumFreeBytes: 1)
+
+    func write(_ path: String, _ content: String) throws {
+        try content.write(toFile: path, atomically: false, encoding: .utf8)
+    }
+
+    @Test func reservesFirstFreeNameRespectingDiskAndOtherReservations() throws {
+        let scratch = try Scratch()
+        let dir = scratch.directory
+        try write(dir + "/Clip-Converted.MP4", "existing") // case variant on a case-insensitive volume
+        let first = try area.reserve(directory: dir, fileName: "clip-converted.mp4", attemptID: "a")
+        let second = try area.reserve(directory: dir, fileName: "clip-converted.mp4", attemptID: "b")
+        let caseInsensitive = !OutputArea.isCaseSensitive(dir)
+        #expect(first.fileName == (caseInsensitive ? "clip-converted-2.mp4" : "clip-converted.mp4"))
+        #expect(second.fileName == (caseInsensitive ? "clip-converted-3.mp4" : "clip-converted-2.mp4"))
+        area.release(first)
+        #expect(try area.reserve(directory: dir, fileName: "clip-converted.mp4", attemptID: "c").fileName == first.fileName)
+    }
+
+    /// Section 13.2 "symlink/hardlink aliases": names that already lead to the source (or anything
+    /// else) are never reused, and publication writes a new directory entry, so the source can never
+    /// be written through an alias.
+    @Test func aliasesOfTheSourceAreNeverWrittenThrough() throws {
+        let scratch = try Scratch()
+        let source = scratch.path("clip.mp4")
+        try Data("original".utf8).write(to: URL(filePath: source))
+        try FileManager.default.createSymbolicLink(atPath: scratch.path("clip-converted.mp4"), withDestinationPath: source)
+        try FileManager.default.linkItem(atPath: source, toPath: scratch.path("clip-converted-2.mp4"))
+        // A dangling symlink holds its name too.
+        try FileManager.default.createSymbolicLink(atPath: scratch.path("clip-converted-3.mp4"), withDestinationPath: scratch.path("missing"))
+        let reservation = try area.reserve(directory: scratch.directory, fileName: "clip-converted.mp4", attemptID: "a")
+        #expect(reservation.fileName == "clip-converted-4.mp4")
+        let staging = try area.createStaging(for: reservation)
+        try Data("converted".utf8).write(to: URL(filePath: staging + "/output.mp4"))
+        let published = try area.publish(stagedPath: staging + "/output.mp4", reservation: reservation, requestedFileName: "clip-converted.mp4")
+        #expect(published.path.hasSuffix("/clip-converted-4.mp4"))
+        #expect(try String(contentsOfFile: source, encoding: .utf8) == "original", "the source and its aliases are untouched")
+        #expect(try String(contentsOfFile: scratch.path("clip-converted-2.mp4"), encoding: .utf8) == "original")
+    }
+
+    @Test func unicodeNormalizationFormsAreTheSameName() throws {
+        let scratch = try Scratch()
+        let dir = scratch.directory
+        let composed = "Caf\u{E9}.mp4"
+        let decomposed = "Cafe\u{301}.mp4"
+        let first = try area.reserve(directory: dir, fileName: composed, attemptID: "a")
+        let second = try area.reserve(directory: dir, fileName: decomposed, attemptID: "b")
+        #expect(first.fileName == composed)
+        #expect(second.fileName != decomposed, "NFC and NFD spell the same file on APFS/HFS+")
+    }
+
+    @Test func concurrentReservationsNeverShareAName() async throws {
+        let scratch = try Scratch()
+        let dir = scratch.directory
+        let area = area
+        let names = await withTaskGroup(of: String.self) { group in
+            for index in 0..<50 {
+                group.addTask { (try? area.reserve(directory: dir, fileName: "same.mp4", attemptID: "a\(index)").fileName) ?? "error" }
+            }
+            return await group.reduce(into: [String]()) { $0.append($1) }
+        }
+        #expect(Set(names).count == 50 && !names.contains("error"))
+    }
+
+    @Test func stagingIsPrivateAndCleanupRemovesOnlyOwnedFiles() throws {
+        let scratch = try Scratch()
+        let reservation = try area.reserve(directory: scratch.directory, fileName: "out.mp4", attemptID: "attempt-1")
+        let staging = try area.createStaging(for: reservation)
+        var info = Darwin.stat()
+        #expect(stat(staging, &info) == 0 && info.st_mode & 0o777 == 0o700)
+        #expect(staging.hasSuffix("/.VideoConverter-attempt-1"))
+        #expect(throws: OutputAreaError.self) { try area.createStaging(for: reservation) } // never reused
+
+        let owned = staging + "/output.mp4"
+        let foreign = staging + "/not-ours.txt"
+        try write(owned, "partial")
+        try write(foreign, "keep")
+        #expect(!OutputArea.removeStaging(staging, ownedFiles: [owned, scratch.path("outside.txt")]))
+        #expect(!FileManager.default.fileExists(atPath: owned))
+        #expect(FileManager.default.fileExists(atPath: foreign), "unexpected files are left in place, never deleted recursively")
+        try FileManager.default.removeItem(atPath: foreign)
+        #expect(OutputArea.removeStaging(staging, ownedFiles: []))
+        #expect(!OutputArea.removeStaging(scratch.path("plain-dir"), ownedFiles: []), "only staging directories are ever removed")
+    }
+
+    @Test func publicationNeverReplacesALateCollision() throws {
+        let scratch = try Scratch()
+        let dir = scratch.directory
+        let reservation = try area.reserve(directory: dir, fileName: "video.mp4", attemptID: "a")
+        let staging = try area.createStaging(for: reservation)
+        try write(staging + "/output.mp4", "converted")
+        try write(dir + "/video.mp4", "someone else's file") // created after reservation
+        let publication = try area.publish(stagedPath: staging + "/output.mp4", reservation: reservation, requestedFileName: "video.mp4")
+        #expect(publication.renamedForCollision)
+        #expect(publication.path == dir + "/video-2.mp4")
+        #expect(try String(contentsOfFile: dir + "/video.mp4", encoding: .utf8) == "someone else's file")
+        #expect(try String(contentsOfFile: publication.path, encoding: .utf8) == "converted")
+        area.release(publication.reservation)
+        #expect(area.reservationCount == 0)
+    }
+
+    @Test func userNumberedNamesAreNotReinterpreted() throws {
+        let scratch = try Scratch()
+        let dir = scratch.directory
+        let reservation = try area.reserve(directory: dir, fileName: "clip-2024.mp4", attemptID: "a")
+        let staging = try area.createStaging(for: reservation)
+        try write(staging + "/output.mp4", "x")
+        try write(dir + "/clip-2024.mp4", "theirs")
+        let publication = try area.publish(stagedPath: staging + "/output.mp4", reservation: reservation, requestedFileName: "clip-2024.mp4")
+        #expect(publication.path == dir + "/clip-2024-2.mp4")
+    }
+
+    @Test func destinationProblemsAreSpecific() throws {
+        let scratch = try Scratch()
+        #expect(throws: OutputAreaError.directoryMissing(path: scratch.path("missing"))) {
+            try area.reserve(directory: scratch.path("missing"), fileName: "a.mp4", attemptID: "a")
+        }
+        try FileManager.default.createDirectory(atPath: scratch.path("locked"), withIntermediateDirectories: false,
+                                                attributes: [.posixPermissions: 0o555])
+        defer { try? FileManager.default.setAttributes([.posixPermissions: 0o755], ofItemAtPath: scratch.path("locked")) }
+        #expect(throws: OutputAreaError.directoryNotWritable(path: scratch.path("locked"))) {
+            try area.reserve(directory: scratch.path("locked"), fileName: "a.mp4", attemptID: "a")
+        }
+        let greedy = OutputArea(minimumFreeBytes: .max)
+        #expect(throws: OutputAreaError.self) {
+            try greedy.reserve(directory: scratch.directory, fileName: "a.mp4", attemptID: "a")
+        }
+    }
+
+    /// The attempt journal, source identities, and tool fingerprints read the device the same way (H06).
+    @Test func fileIdentitiesAgreeOnDeviceAndInode() throws {
+        let scratch = try Scratch()
+        let path = scratch.path("file.txt")
+        try write(path, "x")
+        let journal = try #require(AttemptJournal.FileIdentity.of(path))
+        let source = try MediaInspector.identity(of: path)
+        let tool = try #require(ToolDiscovery.fingerprint(kind: .ffmpeg, path: path, versionText: "9"))
+        #expect(journal.device == source.device && source.device == tool.device)
+        #expect(journal.inode == source.inode && source.inode == tool.inode)
+    }
+}

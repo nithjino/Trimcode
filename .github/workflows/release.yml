@@ -1,0 +1,122 @@
+name: Build and Release
+
+on:
+  push:
+    branches: [main]
+    tags: ["v*"]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ !startsWith(github.ref, 'refs/tags/') }}
+
+jobs:
+  build:
+    name: Build macOS app
+    # Xcode 27 image (Apple silicon). The project needs Swift 6.4 and the macOS 26+ SDK.
+    runs-on: xcode-27
+    timeout-minutes: 45
+    permissions:
+      contents: write # needed only to create the release on tag pushes
+    env:
+      DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
+      DIST: ${{ github.workspace }}/build/dist
+
+    steps:
+      - name: Check out
+        uses: actions/checkout@v5
+
+      - name: Show toolchain
+        run: |
+          xcodebuild -version
+          xcrun swift --version
+          swift_line="$(grep -m1 'Swift version' <<<"$(xcrun swift --version 2>/dev/null)")"
+          if [[ "$swift_line" != *"Swift version 6.4"* ]]; then
+            echo "::error::Expected Swift 6.4, found: $swift_line"
+            exit 1
+          fi
+
+      - name: Determine version
+        id: version
+        run: |
+          if [[ "$GITHUB_REF" == refs/tags/v* ]]; then
+            version="${GITHUB_REF_NAME#v}"
+          else
+            base="$(sed -n 's/.*MARKETING_VERSION = \(.*\);/\1/p' VideoConverter.xcodeproj/project.pbxproj | head -1)"
+            version="${base}-dev.${GITHUB_RUN_NUMBER}"
+          fi
+          echo "version=$version" >> "$GITHUB_OUTPUT"
+          echo "zip=VideoConverter-${version}-macOS-arm64.zip" >> "$GITHUB_OUTPUT"
+          echo "Version: $version"
+
+      - name: Build (Release)
+        run: |
+          set -o pipefail
+          xcodebuild \
+            -project VideoConverter.xcodeproj \
+            -scheme VideoConverter \
+            -configuration Release \
+            -destination 'generic/platform=macOS' \
+            -derivedDataPath "$DERIVED_DATA" \
+            MARKETING_VERSION="${{ steps.version.outputs.version }}" \
+            CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
+            build | tee "$RUNNER_TEMP/xcodebuild.log"
+
+      - name: Verify app bundle
+        run: |
+          app="$DERIVED_DATA/Build/Products/Release/VideoConverter.app"
+          test -d "$app"
+          codesign --verify --deep --strict --verbose=2 "$app"
+          lipo -archs "$app/Contents/MacOS/VideoConverter"
+          # FFmpeg must never be bundled or linked.
+          if find "$app" -iname '*ffmpeg*' -o -iname '*ffprobe*' -o -iname 'libav*' | grep -q .; then
+            echo "::error::FFmpeg binaries or libraries found inside the app bundle"
+            exit 1
+          fi
+          /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
+
+      - name: Package
+        run: |
+          mkdir -p "$DIST"
+          ditto -c -k --sequesterRsrc --keepParent \
+            "$DERIVED_DATA/Build/Products/Release/VideoConverter.app" \
+            "$DIST/${{ steps.version.outputs.zip }}"
+          (cd "$DIST" && shasum -a 256 "${{ steps.version.outputs.zip }}" > "${{ steps.version.outputs.zip }}.sha256")
+          ls -l "$DIST"
+
+      - name: Upload workflow artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: VideoConverter-${{ steps.version.outputs.version }}
+          path: build/dist/*
+          if-no-files-found: error
+
+      - name: Upload build log on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: xcodebuild-log
+          path: ${{ runner.temp }}/xcodebuild.log
+          if-no-files-found: ignore
+
+      - name: Publish GitHub release
+        if: startsWith(github.ref, 'refs/tags/v')
+        env:
+          GH_TOKEN: ${{ github.token }}
+          TAG: ${{ github.ref_name }}
+        run: |
+          files=("$DIST/${{ steps.version.outputs.zip }}" "$DIST/${{ steps.version.outputs.zip }}.sha256")
+          if gh release view "$TAG" >/dev/null 2>&1; then
+            gh release upload "$TAG" "${files[@]}" --clobber
+          else
+            prerelease=false
+            [[ "$TAG" == *-* ]] && prerelease=true
+            gh release create "$TAG" "${files[@]}" \
+              --title "VideoConverter ${{ steps.version.outputs.version }}" \
+              --generate-notes \
+              --prerelease="$prerelease"
+          fi

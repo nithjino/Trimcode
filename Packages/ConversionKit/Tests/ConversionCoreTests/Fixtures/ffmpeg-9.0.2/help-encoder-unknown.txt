@@ -1,0 +1,3 @@
+Codec 'nonexistent_encoder' is not recognized by FFmpeg.
+
+Exiting with exit code 0

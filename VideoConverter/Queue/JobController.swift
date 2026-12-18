@@ -1,0 +1,249 @@
+import AppKit
+import ConversionCore
+import ConversionRuntime
+import Foundation
+import Observation
+import SwiftUI
+
+/// The main-actor view of the queue (specification sections 4.2, 9.2). The `ConversionQueue`
+/// actor owns every transition and durable write; this mirrors its updates for SwiftUI and
+/// forwards commands. Nothing here mutates a queued plan.
+@MainActor @Observable
+final class JobController {
+    private(set) var jobs: [QueueJob] = []
+    private(set) var progress: [String: EncodingStatus] = [:]
+    private(set) var stalled: [String: Int] = [:]
+    /// Current pass of a two-pass encode ("Pass 1 of 2").
+    private(set) var passes: [String: (number: Int, count: Int)] = [:]
+    private(set) var paused = false
+    private(set) var pauseReason: String?
+    /// Findings from startup recovery and later checks, until dismissed.
+    private(set) var recoveryNotes: [RecoveryNote] = []
+    /// Per-job messages from commands that could not be carried out (relink, adopt…).
+    private(set) var commandMessages: [String: String] = [:]
+    private(set) var isLoaded = false
+    /// How many conversions may run at once (Settings › General, decision D38).
+    private(set) var maximumRunning = 1
+    /// Plays a sound when a conversion finishes (Settings › General; off by default).
+    var playsCompletionSound: @MainActor () -> Bool = { false }
+    var notifiesInBackground: @MainActor () -> Bool = { false }
+    /// Called when a conversion starts running or stops (export priority for previews).
+    @ObservationIgnored var activeChanged: @MainActor (Bool) -> Void = { _ in }
+    /// The activity log (Window › Show Logs); tests leave it unset.
+    @ObservationIgnored var logger: LogSink?
+
+    let queue: ConversionQueue
+
+    init(queue: ConversionQueue) {
+        self.queue = queue
+        Task { await self.observe() }
+    }
+
+    func start(maximumRunning: Int) async {
+        self.maximumRunning = max(1, maximumRunning)
+        await queue.setMaximumRunning(maximumRunning)
+        await queue.start()
+        isLoaded = true
+    }
+
+    func setMaximumRunning(_ count: Int) {
+        maximumRunning = max(1, count)
+        Task { await queue.setMaximumRunning(count) }
+    }
+
+    // MARK: Reading
+
+    func job(_ id: String) -> QueueJob? { jobs.first { $0.id == id } }
+
+    /// The first running job (the activity bar shows it).
+    var active: QueueJob? { jobs.first(where: \.isRunning) }
+    var running: [QueueJob] { jobs.filter(\.isRunning) }
+    var hasActiveJob: Bool { active != nil }
+    /// Whether a job added now would start right away.
+    var hasFreeSlot: Bool { running.count < maximumRunning }
+    var queued: [QueueJob] { jobs.filter(\.isQueued) }
+    /// Waiting, running, or needing review: shown in the Queue section, in queue order.
+    var unfinished: [QueueJob] { jobs.filter { !$0.isFinished } }
+    /// Completed, failed, or canceled; newest first.
+    var history: [QueueJob] {
+        jobs.filter(\.isFinished).sorted { ($0.finished ?? $0.added) > ($1.finished ?? $1.added) }
+    }
+    /// Most recently finished job, for the activity bar.
+    var latest: QueueJob? { history.first }
+
+    /// "2 waiting · 1 converting", or `nil` when there is nothing to report.
+    var summary: String? {
+        var parts: [String] = []
+        let converting = running.count
+        if converting > 0 { parts.append("\(converting) converting") }
+        if !queued.isEmpty { parts.append("\(queued.count) waiting") }
+        let attention = jobs.filter(\.isInterrupted).count
+        if attention > 0 { parts.append("\(attention) to review") }
+        if paused { parts.append("paused") }
+        return parts.isEmpty ? nil : parts.joined(separator: " · ")
+    }
+
+    // MARK: Commands
+
+    func enqueue(_ job: QueueJob) {
+        // Shown at once (as waiting); the queue's next update replaces the whole list.
+        if self.job(job.id) == nil { jobs.append(job) }
+        Task { await queue.enqueue(job) }
+    }
+
+    func cancel(_ id: String) { Task { await queue.cancel(id) } }
+    func remove(_ id: String) { Task { await queue.remove(id) } }
+    func retry(_ id: String) { Task { await queue.retry(id) } }
+    func setPaused(_ paused: Bool) { Task { await queue.setPaused(paused) } }
+    func clearHistory() { Task { await queue.clearHistory() } }
+
+    /// Moves a queued job up (-1) or down (+1) among the waiting jobs.
+    func move(_ id: String, by offset: Int) {
+        var order = queued.map(\.id)
+        guard let index = order.firstIndex(of: id) else { return }
+        let target = index + offset
+        guard order.indices.contains(target) else { return }
+        order.swapAt(index, target)
+        Task { await queue.reorder(order) }
+    }
+
+    /// SwiftUI `onMove` within the waiting jobs.
+    func moveQueued(from offsets: IndexSet, to destination: Int) {
+        var order = queued.map(\.id)
+        order.move(fromOffsets: offsets, toOffset: destination)
+        Task { await queue.reorder(order) }
+    }
+
+    func canMove(_ id: String, by offset: Int) -> Bool {
+        let order = queued.map(\.id)
+        guard let index = order.firstIndex(of: id) else { return false }
+        return order.indices.contains(index + offset)
+    }
+
+    func recheck() { Task { await queue.recheck() } }
+
+    func dismissNotes() { recoveryNotes = [] }
+
+    func addNote(_ note: RecoveryNote) {
+        if !recoveryNotes.contains(note) { recoveryNotes.append(note) }
+    }
+
+    func setMessage(_ message: String?, for id: String) { commandMessages[id] = message }
+
+    /// Quit path: stop starting jobs, cancel the running attempt (waiting jobs are kept for
+    /// next time), and wait until its result is saved.
+    func shutdown() async {
+        await queue.shutdown()
+    }
+
+    // MARK: Updates
+
+    private func observe() async {
+        for await update in queue.updates {
+            switch update {
+            case .jobs(let jobs, let paused, let reason):
+                let before = Dictionary(self.jobs.map { ($0.id, $0.state) }, uniquingKeysWith: { first, _ in first })
+                let wasActive = hasActiveJob
+                self.jobs = jobs
+                if hasActiveJob != wasActive { activeChanged(hasActiveJob) }
+                self.paused = paused
+                pauseReason = reason
+                for job in jobs where before[job.id] != job.state {
+                    log(job, isNew: before[job.id] == nil)
+                    if !job.isRunning {
+                        progress[job.id] = nil
+                        stalled[job.id] = nil
+                        passes[job.id] = nil
+                    }
+                    if before[job.id] != nil || job.isRunning { announce(job) }
+                }
+            case .progress(let id, let status):
+                progress[id] = status
+                stalled[id] = nil
+            case .stalled(let id, let seconds):
+                stalled[id] = seconds
+            case .pass(let id, let number, let count):
+                passes[id] = (number, count)
+                progress[id] = nil // Each pass reports its own progress from zero.
+                AccessibilityNotification.Announcement("Pass \(number) of \(count).").post()
+            case .notes(let notes):
+                recoveryNotes.append(contentsOf: notes.filter { !recoveryNotes.contains($0) })
+            }
+        }
+    }
+
+    /// Each state a job reaches, with what went wrong when it fails. Progress ticks are not logged.
+    private func log(_ job: QueueJob, isNew: Bool) {
+        guard let logger else { return }
+        let name = job.plan.outputFileName
+        switch job.state {
+        case .queued:
+            let plan = job.plan
+            logger.record(.conversion, isNew ? "Queued \(name)" : "\(name) is waiting again", details: """
+                Source: \(plan.source.path)
+                Destination: \(plan.outputDirectory)
+                Expected: \(plan.expected.probeFormatName), \(plan.expected.video.map { "\($0.codec.rawValue) \($0.width)×\($0.height) \($0.pixelFormat)" } ?? "no video"), \
+                audio \(plan.expected.audio.map { "\($0.codec.rawValue), \($0.channels) channels" } ?? "none"), \
+                duration \(plan.expected.duration.map { String(describing: $0) } ?? "unknown") ± \(plan.expected.durationTolerance)
+                """)
+        case .running(let stage):
+            logger.record(.conversion, "\(stage.title): \(name)")
+        case .completed(let output):
+            logger.record(.conversion, "Saved \(output.fileName)", details: output.path)
+        case .failed(let failure):
+            let diagnostics = failure.diagnostics
+            var details = ["\(failure.kind.rawValue) while \(diagnostics.stage.title.lowercased())", failure.recovery]
+            if !diagnostics.mismatches.isEmpty {
+                details.append("What the final check found:\n" + diagnostics.mismatches.map { "• " + $0 }.joined(separator: "\n"))
+            }
+            if let status = diagnostics.exitStatus { details.append("FFmpeg ended: \(status)") }
+            if !diagnostics.arguments.isEmpty { details.append("Command: " + diagnostics.displayCommand) }
+            let errors = diagnostics.standardErrorTail.trimmingCharacters(in: .whitespacesAndNewlines)
+            if !errors.isEmpty { details.append("FFmpeg's messages:\n" + errors) }
+            if !diagnostics.cleanup.isEmpty { details.append("Cleanup: " + diagnostics.cleanup) }
+            logger.record(.conversion, "Failed: \(name). \(failure.message)", details: details.joined(separator: "\n"), isError: true)
+        case .canceled(let report):
+            logger.record(.conversion, "Canceled \(name) while \(report.stage.title.lowercased())")
+        case .interrupted(let interruption):
+            logger.record(.conversion, "Interrupted: \(name)", details: interruption.detail, isError: true)
+        }
+    }
+
+    /// Stage changes and completion only; never every progress tick (specification section 4.4).
+    private func announce(_ job: QueueJob) {
+        let name = job.plan.outputFileName
+        let message: String? = switch job.state {
+        case .running(.preparing): "Preparing \(name)."
+        case .running(.encoding): "Encoding \(name)."
+        case .running(.verifying): "Checking the converted file."
+        case .running(.publishing): "Saving \(name)."
+        case .completed(let output): "Conversion finished. Saved \(output.fileName)."
+        case .failed(let failure): "Conversion failed. \(failure.message)"
+        case .canceled: "Conversion of \(name) canceled."
+        case .queued, .interrupted: nil
+        }
+        if let message { AccessibilityNotification.Announcement(message).post() }
+        if case .completed = job.state, playsCompletionSound() { NSSound(named: "Glass")?.play() }
+        guard notifiesInBackground() else { return }
+        switch job.state {
+        case .completed(let output):
+            let details = [Format.bytes(output.size)] + (output.duration.map { [Format.duration($0)] } ?? [])
+            CompletionNotifier.post(title: "Converted \(output.fileName)", body: details.joined(separator: " · "), revealing: output.path)
+        case .failed(let failure):
+            CompletionNotifier.post(title: "\(name) failed", body: failure.message, revealing: nil)
+        default:
+            break
+        }
+    }
+}
+
+extension JobStage {
+    var title: String {
+        switch self {
+        case .preparing: "Preparing"
+        case .encoding: "Encoding"
+        case .verifying: "Checking output"
+        case .publishing: "Saving"
+        }
+    }
+}

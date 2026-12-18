@@ -1,0 +1,417 @@
+import AppKit
+import ConversionCore
+import ConversionRuntime
+import SwiftUI
+
+/// Inspector › Subtitles, Captions, Image Overlays, and Blur (section 6.4, M9, D29). All
+/// positions and times are numeric fields (keyboard and VoiceOver alternatives to dragging);
+/// every change is one undoable edit.
+struct AccessorySections: View, EditRecipeSection {
+    let model: AppModel
+    let sourceID: String
+    let asset: MediaAsset
+    let settings: ConversionDraft.Settings
+    let compiled: CompiledEdits?
+    /// Findings from the inspector's single planning pass (code review R14).
+    let allIssues: [ValidationIssue]
+
+    @State private var message: String?
+
+    var body: some View {
+        if settings.videoStreamIndex != nil {
+            subtitles
+            if settings.video.encoder != .copy {
+                captions
+                overlays
+                blurs
+            }
+        }
+    }
+
+    // MARK: Subtitles
+
+    private enum SubtitleSelection: Hashable {
+        case none
+        case embedded(Int)
+        case file
+    }
+
+    @ViewBuilder
+    private var subtitles: some View {
+        let text = asset.subtitleStreams.filter { $0.subtitle?.isBitmap != true }
+        let bitmap = asset.subtitleStreams.filter { $0.subtitle?.isBitmap == true }
+        CollapsibleSection("Subtitles") {
+            Picker("Subtitles", selection: Binding<SubtitleSelection>(
+                get: {
+                    switch edits.subtitles?.source {
+                    case nil: .none
+                    case .embedded(let index, _)?: .embedded(index)
+                    case .external?: .file
+                    }
+                },
+                set: { selection in
+                    switch selection {
+                    case .none: set("Subtitles") { $0.subtitles = nil }
+                    case .embedded(let index):
+                        let codec = asset.stream(at: index)?.codecName ?? "subrip"
+                        set("Subtitles") { $0.subtitles = SubtitleChoice(source: .embedded(streamIndex: index, codecName: codec), mode: $0.subtitles?.mode ?? .softTrack) }
+                    case .file: chooseSubtitleFile()
+                    }
+                }
+            )) {
+                Text("None").tag(SubtitleSelection.none)
+                ForEach(text) { stream in
+                    Text("Track \(stream.index) · \(stream.language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? "Unknown language") · \(stream.codecName?.uppercased() ?? "")")
+                        .tag(SubtitleSelection.embedded(stream.index))
+                }
+                if case .external(let source, _, _)? = edits.subtitles?.source {
+                    Text(source.fileName).tag(SubtitleSelection.file)
+                } else {
+                    Text("Choose File…").tag(SubtitleSelection.file)
+                }
+            }
+            .accessibilityIdentifier("subtitlePicker")
+            if edits.subtitles != nil {
+                Picker("Show as", selection: Binding(get: { edits.subtitles?.mode ?? .softTrack }, set: { mode in set("Subtitle Mode") { $0.subtitles?.mode = mode } })) {
+                    Text("Subtitle Track").tag(SubtitleChoice.Mode.softTrack)
+                    Text("Burn In").tag(SubtitleChoice.Mode.burnIn)
+                }
+                .pickerStyle(.segmented)
+                .accessibilityIdentifier("subtitleModePicker")
+                Text(edits.subtitles?.mode == .burnIn
+                     ? "Drawn into the picture at the source's times, so they follow trims, segments, and speed."
+                     : "A track viewers can turn on or off. Needs the video's timing unchanged.")
+                    .secondaryNote(wraps: true)
+            }
+            if !bitmap.isEmpty {
+                Text("\(bitmap.count == 1 ? "One picture-based subtitle track" : "\(bitmap.count) picture-based subtitle tracks") can't be converted or burned in by this version.")
+                    .secondaryNote(wraps: true)
+            }
+            if let missing = missingFonts, !missing.isEmpty {
+                Label("These fonts aren't installed and will be replaced: \(missing.joined(separator: ", ")).", systemImage: "textformat")
+                    .font(.caption).fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("fontSubstitutionNote")
+            }
+            if let message { Label(message, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true) }
+            ForEach(allIssues.under(EditIssueFields.subtitles)) { IssueRow(issue: $0) }
+        }
+        // The file is read once per identity, off the main actor; the view only shows the result.
+        .task(id: assFile) {
+            if let assFile { await model.inspectSubtitleFonts(assFile) }
+        }
+    }
+
+    /// The external ASS/SSA subtitle file, if one is chosen.
+    private var assFile: SourceIdentity? {
+        guard case .external(let source, _, let codec)? = edits.subtitles?.source, SubtitleChoice.isASS(codec) else { return nil }
+        return source
+    }
+
+    /// Fonts an external ASS file asks for that this Mac lacks (shown before converting).
+    private var missingFonts: [String]? {
+        guard edits.subtitles?.mode == .burnIn, let assFile else { return nil }
+        return model.missingSubtitleFonts[assFile]
+    }
+
+    private func chooseSubtitleFile() {
+        guard let url = FilePanel.choose(title: "Choose Subtitles") else { return }
+        Task { message = await model.chooseSubtitleFile(sourceID, url: url) }
+    }
+
+    // MARK: Captions
+
+    @ViewBuilder
+    private var captions: some View {
+        CollapsibleSection("Captions") {
+            ForEach(Array(edits.captions.enumerated()), id: \.offset) { index, caption in
+                CaptionEditor(index: index, caption: caption, duration: compiled?.duration) { updated in
+                    // Typing coalesces into one undo step per caption.
+                    model.workspace.setEdits(sourceID, undoName: "Caption", coalescing: "caption\(index)") {
+                        if $0.captions.indices.contains(index) { $0.captions[index] = updated }
+                    }
+                } remove: {
+                    set("Remove Caption") { if $0.captions.indices.contains(index) { $0.captions.remove(at: index) } }
+                }
+            }
+            Button("Add Caption") { set("Add Caption") { $0.captions.append(Caption(text: "Caption")) } }
+                .accessibilityIdentifier("addCaptionButton")
+            ForEach(allIssues.under(EditIssueFields.captions)) { IssueRow(issue: $0) }
+        }
+    }
+
+    // MARK: Image overlays
+
+    @ViewBuilder
+    private var overlays: some View {
+        CollapsibleSection("Image Overlays") {
+            ForEach(Array(edits.overlays.enumerated()), id: \.offset) { index, overlay in
+                OverlayEditor(index: index, overlay: overlay, duration: compiled?.duration) { updated in
+                    set("Image Overlay") { if $0.overlays.indices.contains(index) { $0.overlays[index] = updated } }
+                } remove: {
+                    set("Remove Image") { if $0.overlays.indices.contains(index) { $0.overlays.remove(at: index) } }
+                }
+            }
+            Button("Add Image…") { chooseImage() }
+                .accessibilityIdentifier("addOverlayButton")
+            ForEach(allIssues.under(EditIssueFields.overlays)) { IssueRow(issue: $0) }
+            if !edits.overlays.isEmpty { layerFooter }
+        }
+    }
+
+    // MARK: Blur
+
+    @ViewBuilder
+    private var blurs: some View {
+        CollapsibleSection("Blur") {
+            ForEach(Array(edits.blurs.enumerated()), id: \.offset) { index, blur in
+                BlurEditor(index: index, blur: blur, duration: compiled?.duration) { updated in
+                    set("Blur") { if $0.blurs.indices.contains(index) { $0.blurs[index] = updated } }
+                } remove: {
+                    set("Remove Blur") { if $0.blurs.indices.contains(index) { $0.blurs.remove(at: index) } }
+                }
+            }
+            Button("Add Blur") {
+                let region = BlurRegion.centered(width: compiled?.width ?? 1920, height: compiled?.height ?? 1080)
+                set("Add Blur") { $0.blurs.append(region) }
+            }
+            .disabled(compiled == nil)
+            .help("Blur a rectangle, such as a license plate or a face")
+            .accessibilityIdentifier("addBlurButton")
+            ForEach(allIssues.under(EditIssueFields.blurs)) { IssueRow(issue: $0) }
+            if !edits.blurs.isEmpty { layerFooter }
+        }
+    }
+
+    @ViewBuilder
+    private var layerFooter: some View {
+        if let compiled {
+            Text("Pixels from the top-left of the \(compiled.width) × \(compiled.height) output. In the Edited view, drag a box to move it or a corner to resize it.")
+                .secondaryNote(wraps: true)
+        }
+    }
+
+    private func chooseImage() {
+        guard let url = FilePanel.choose(title: "Add Image", prompt: "Add", contentTypes: [.image]) else { return }
+        let width = compiled?.width ?? 1920
+        Task { message = await model.addOverlayImage(sourceID, url: url, outputWidth: width) }
+    }
+}
+
+/// Optional output-time interval: "Whole video" or exact start/end fields.
+struct IntervalFields: View {
+    let label: String
+    let interval: TimeRange?
+    let duration: MediaTime?
+    let change: (TimeRange?) -> Void
+
+    var body: some View {
+        Toggle("Whole video", isOn: Binding(get: { interval == nil }, set: { whole in
+            if whole { change(nil) } else if let duration { change(TimeRange(start: .zero, end: duration)) }
+        }))
+        .disabled(duration == nil && interval == nil)
+        .accessibilityLabel("\(label): show for the whole video")
+        if let interval {
+            LabeledContent("Shown") {
+                HStack(spacing: 4) {
+                    TimeRangeFields(label: label, range: interval, step: MediaTime.tenthStep) { change($0) }
+                }
+            }
+        }
+    }
+}
+
+struct CaptionEditor: View {
+    let index: Int
+    let caption: Caption
+    let duration: MediaTime?
+    let update: (Caption) -> Void
+    let remove: () -> Void
+
+    @State private var text = ""
+
+    var body: some View {
+        VStack(alignment: .leading, spacing: 6) {
+            HStack {
+                Text("Caption \(index + 1)").font(.headline)
+                Spacer()
+                Button("Remove", systemImage: "minus.circle", action: remove).labelStyle(.iconOnly)
+                    .accessibilityLabel("Remove caption \(index + 1)")
+            }
+            TextField("Caption \(index + 1) text", text: $text, axis: .vertical)
+                .lineLimit(1...4)
+                .onSubmit { commit() }
+                .onChange(of: text) { commit() }
+                .accessibilityIdentifier("caption\(index)Text")
+            Picker("Position", selection: binding(\.position)) {
+                Text("Top").tag(CaptionPosition.top)
+                Text("Middle").tag(CaptionPosition.middle)
+                Text("Bottom").tag(CaptionPosition.bottom)
+            }
+            Picker("Color", selection: binding(\.color)) {
+                Text("White").tag(CaptionColor.white)
+                Text("Yellow").tag(CaptionColor.yellow)
+                Text("Black").tag(CaptionColor.black)
+            }
+            LabeledContent("Size") {
+                Stepper("\(Int((caption.size * 100).rounded()))% of the height", value: binding(\.size) {
+                    min(max($0, Caption.sizeRange.lowerBound), Caption.sizeRange.upperBound)
+                }, in: Caption.sizeRange, step: 0.01)
+            }
+            Toggle("Outline", isOn: binding(\.outline))
+            IntervalFields(label: "Caption \(index + 1)", interval: caption.interval, duration: duration) { binding(\.interval).wrappedValue = $0 }
+        }
+        .onAppear { text = caption.text }
+        .onChange(of: caption.text) { if text != caption.text { text = caption.text } } // Undo/redo.
+        .accessibilityElement(children: .contain)
+        .accessibilityLabel("Caption \(index + 1)")
+    }
+
+    /// One caption property; `adjust` corrects a value before it is applied.
+    private func binding<Value>(_ keyPath: WritableKeyPath<Caption, Value>, adjust: @escaping (Value) -> Value = { $0 }) -> Binding<Value> {
+        Binding(get: { caption[keyPath: keyPath] }, set: { value in
+            var changed = caption
+            changed[keyPath: keyPath] = adjust(value)
+            update(changed)
+        })
+    }
+
+    private func commit() {
+        guard text != caption.text else { return }
+        var changed = caption
+        changed.text = text
+        update(changed)
+    }
+}
+
+/// Header, Position, Size, Opacity, and time rows: one Form row each, like the rest of the inspector.
+struct OverlayEditor: View {
+    let index: Int
+    let overlay: ImageOverlay
+    let duration: MediaTime?
+    let update: (ImageOverlay) -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        LayerHeader(title: overlay.source.fileName, systemImage: "photo", removeLabel: "Remove image \(index + 1)", remove: remove)
+        LabeledContent("Position") {
+            HStack(spacing: 10) {
+                LayerField(short: "X", label: "Image \(index + 1) X", identifier: "overlay\(index)X", value: overlay.x) { binding(\.x).wrappedValue = $0 }
+                LayerField(short: "Y", label: "Image \(index + 1) Y", identifier: "overlay\(index)Y", value: overlay.y) { binding(\.y).wrappedValue = $0 }
+            }
+        }
+        LabeledContent("Size") {
+            HStack(spacing: 4) {
+                LayerField(short: "W", label: "Image \(index + 1) width", identifier: "overlay\(index)Width", value: overlay.width) {
+                    binding(\.width) { max($0, 1) }.wrappedValue = $0
+                }
+                Text("× \(overlay.height)").monospacedDigit().foregroundStyle(.secondary)
+                    .accessibilityLabel("Height \(overlay.height) pixels, set by the width")
+            }
+        }
+        .help("The height follows the width, keeping the image's shape.")
+        LabeledContent("Opacity") {
+            HStack(spacing: 8) {
+                Slider(value: binding(\.opacity) { ($0 * 100).rounded() / 100 }, in: 0...1, step: 0.05) {
+                    Text("Opacity")
+                }
+                .labelsHidden()
+                .accessibilityValue("\(Int((overlay.opacity * 100).rounded())) percent")
+                Text("\(Int((overlay.opacity * 100).rounded()))%")
+                    .monospacedDigit().foregroundStyle(.secondary)
+                    .frame(width: 36, alignment: .trailing)
+                    .accessibilityHidden(true)
+            }
+        }
+        IntervalFields(label: "Image \(index + 1)", interval: overlay.interval, duration: duration) { binding(\.interval).wrappedValue = $0 }
+    }
+
+    /// One overlay property; `adjust` corrects a value before it is applied.
+    private func binding<Value>(_ keyPath: WritableKeyPath<ImageOverlay, Value>, adjust: @escaping (Value) -> Value = { $0 }) -> Binding<Value> {
+        Binding(get: { overlay[keyPath: keyPath] }, set: { value in
+            var changed = overlay
+            changed[keyPath: keyPath] = adjust(value)
+            update(changed)
+        })
+    }
+}
+
+struct BlurEditor: View {
+    let index: Int
+    let blur: BlurRegion
+    let duration: MediaTime?
+    let update: (BlurRegion) -> Void
+    let remove: () -> Void
+
+    var body: some View {
+        LayerHeader(title: "Blur \(index + 1)", systemImage: "square.dashed", removeLabel: "Remove blur \(index + 1)", remove: remove)
+        LabeledContent("Position") {
+            HStack(spacing: 10) {
+                LayerField(short: "X", label: "Blur \(index + 1) X", identifier: "blur\(index)X", value: blur.x) { binding(\.x).wrappedValue = $0 }
+                LayerField(short: "Y", label: "Blur \(index + 1) Y", identifier: "blur\(index)Y", value: blur.y) { binding(\.y).wrappedValue = $0 }
+            }
+        }
+        LabeledContent("Size") {
+            HStack(spacing: 10) {
+                LayerField(short: "W", label: "Blur \(index + 1) width", identifier: "blur\(index)Width", value: blur.width) { binding(\.width).wrappedValue = $0 }
+                LayerField(short: "H", label: "Blur \(index + 1) height", identifier: "blur\(index)Height", value: blur.height) { binding(\.height).wrappedValue = $0 }
+            }
+        }
+        Picker("Strength", selection: binding(\.strength)) {
+            Text("Light").tag(1)
+            Text("Medium").tag(2)
+            Text("Strong").tag(3)
+        }
+        IntervalFields(label: "Blur \(index + 1)", interval: blur.interval, duration: duration) { binding(\.interval).wrappedValue = $0 }
+    }
+
+    private func binding<Value>(_ keyPath: WritableKeyPath<BlurRegion, Value>) -> Binding<Value> {
+        Binding(get: { blur[keyPath: keyPath] }, set: { value in
+            var changed = blur
+            changed[keyPath: keyPath] = value
+            update(changed)
+        })
+    }
+}
+
+/// The first row of an image or blur: what it is, and a borderless Remove button.
+struct LayerHeader: View {
+    let title: String
+    let systemImage: String
+    let removeLabel: String
+    let remove: () -> Void
+
+    var body: some View {
+        HStack(spacing: 8) {
+            Label {
+                Text(title).lineLimit(1).truncationMode(.middle)
+            } icon: {
+                Image(systemName: systemImage).foregroundStyle(.secondary)
+            }
+            .font(.headline)
+            Spacer(minLength: 8)
+            Button("Remove", systemImage: "minus.circle", action: remove)
+                .labelStyle(.iconOnly)
+                .buttonStyle(.borderless)
+                .help(removeLabel)
+                .accessibilityLabel(removeLabel)
+        }
+        .help(title)
+    }
+}
+
+/// A short axis label and a bordered whole-number field ("X [ 14 ]"), so values read as editable.
+struct LayerField: View {
+    let short: String
+    let label: String
+    let identifier: String
+    let value: Int
+    let commit: (Int) -> Void
+
+    var body: some View {
+        HStack(spacing: 4) {
+            Text(short).foregroundStyle(.secondary).accessibilityHidden(true)
+            IntegerField(label: label, identifier: identifier, value: value, width: 56, commit: commit)
+                .textFieldStyle(.roundedBorder)
+        }
+    }
+}

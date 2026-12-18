@@ -1,0 +1,33 @@
+# macOS
+.DS_Store
+
+# Xcode / SwiftPM build output
+DerivedData/
+build/
+.build/
+.swiftpm/
+*.xcuserstate
+xcuserdata/
+
+# Local-only working material (not needed to build)
+artifacts/
+docs/
+.reference-analysis/
+AGENTS.md
+*CODE_REVIEW*.md
+*code-review*.md
+
+# Local verification tooling (needs the excluded docs/artifacts; not needed to build)
+scripts/*
+!scripts/build.sh
+!scripts/test-unit.sh
+!scripts/write-build-credits.sh
+!scripts/lib/
+scripts/lib/*
+!scripts/lib/env.sh
+Tests/Fixtures/
+
+# Design
+.impeccable
+DESIGN.md
+PRODUCT.md
