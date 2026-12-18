@@ -48,7 +48,7 @@ vc_xcodebuild() {
 
 vc_app_path() {
     local configuration="${1:-Debug}"
-    echo "$DERIVED_DATA_DIR/Build/Products/$configuration/VideoConverter.app"
+    echo "$DERIVED_DATA_DIR/Build/Products/$configuration/Trimcode.app"
 }
 
 vc_summary() {

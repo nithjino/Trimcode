@@ -15,7 +15,7 @@
             <BuildableReference
                BuildableIdentifier = "primary"
                BlueprintIdentifier = "0C0000000000000000000020"
-               BuildableName = "VideoConverter.app"
+               BuildableName = "Trimcode.app"
                BlueprintName = "VideoConverter"
                ReferencedContainer = "container:VideoConverter.xcodeproj">
             </BuildableReference>
@@ -68,7 +68,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0C0000000000000000000020"
-            BuildableName = "VideoConverter.app"
+            BuildableName = "Trimcode.app"
             BlueprintName = "VideoConverter"
             ReferencedContainer = "container:VideoConverter.xcodeproj">
          </BuildableReference>
@@ -85,7 +85,7 @@
          <BuildableReference
             BuildableIdentifier = "primary"
             BlueprintIdentifier = "0C0000000000000000000020"
-            BuildableName = "VideoConverter.app"
+            BuildableName = "Trimcode.app"
             BlueprintName = "VideoConverter"
             ReferencedContainer = "container:VideoConverter.xcodeproj">
          </BuildableReference>

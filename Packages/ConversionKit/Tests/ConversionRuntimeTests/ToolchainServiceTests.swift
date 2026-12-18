@@ -89,7 +89,7 @@ struct ToolchainServiceTests {
         let service = service(known: [scratch.path("bin")], store: store)
         let explicit = await service.setExplicitSelection(ToolSelection(ffmpegPath: custom, ffprobePath: customProbe))
         #expect(explicit.discovery.pairing == .explicit)
-        #expect(explicit.discovery.ffmpeg.resolved?.versionSupport == .untested(reason: "FFmpeg 8 has not been tested with VideoConverter."))
+        #expect(explicit.discovery.ffmpeg.resolved?.versionSupport == .untested(reason: "FFmpeg 8 has not been tested with Trimcode."))
 
         // A new launch reads the persisted preference.
         let relaunched = self.service(known: [scratch.path("bin")], store: store)

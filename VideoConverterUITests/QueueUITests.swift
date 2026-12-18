@@ -155,7 +155,7 @@ final class QueueUITests: VCUITestCase {
         XCTAssertFalse(app.windows["workspace"].waitForExistence(timeout: 2), "window closed")
         // Window › VideoConverter reopens the same workspace.
         app.menuBars.menuBarItems["Window"].click()
-        app.menuBars.menuBarItems["Window"].menuItems["VideoConverter"].click()
+        app.menuBars.menuBarItems["Window"].menuItems["Trimcode"].click()
         XCTAssertTrue(app.windows["workspace"].waitForExistence(timeout: 10))
         wait(10, "the running job is still shown") { app.buttons["cancelConversionButton"].exists && self.rows(app, "queueRow").count == 1 }
         attach(app, "m6-window-reopened")

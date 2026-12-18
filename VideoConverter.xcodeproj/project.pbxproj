@@ -24,7 +24,7 @@
 /* End PBXContainerItemProxy section */
 
 /* Begin PBXFileReference section */
-		0C0000000000000000000010 /* VideoConverter.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = VideoConverter.app; sourceTree = BUILT_PRODUCTS_DIR; };
+		0C0000000000000000000010 /* Trimcode.app */ = {isa = PBXFileReference; explicitFileType = wrapper.application; includeInIndex = 0; path = Trimcode.app; sourceTree = BUILT_PRODUCTS_DIR; };
 		0C0000000000000000000011 /* VideoConverterUITests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VideoConverterUITests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0C0000000000000000000013 /* VideoConverterTests.xctest */ = {isa = PBXFileReference; explicitFileType = wrapper.cfbundle; includeInIndex = 0; path = VideoConverterTests.xctest; sourceTree = BUILT_PRODUCTS_DIR; };
 		0C0000000000000000000012 /* ConversionKit */ = {isa = PBXFileReference; lastKnownFileType = wrapper; path = ConversionKit; sourceTree = "<group>"; };
@@ -107,7 +107,7 @@
 		0C0000000000000000000003 /* Products */ = {
 			isa = PBXGroup;
 			children = (
-				0C0000000000000000000010 /* VideoConverter.app */,
+				0C0000000000000000000010 /* Trimcode.app */,
 				0C0000000000000000000011 /* VideoConverterUITests.xctest */,
 				0C0000000000000000000013 /* VideoConverterTests.xctest */,
 			);
@@ -147,7 +147,7 @@
 				0C0000000000000000000052 /* ConversionRuntime */,
 			);
 			productName = VideoConverter;
-			productReference = 0C0000000000000000000010 /* VideoConverter.app */;
+			productReference = 0C0000000000000000000010 /* Trimcode.app */;
 			productType = "com.apple.product-type.application";
 		};
 		0C0000000000000000000021 /* VideoConverterUITests */ = {
@@ -389,7 +389,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO; // Git metadata can live outside a linked worktree.
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = VideoConverter;
+				INFOPLIST_KEY_CFBundleDisplayName = Trimcode;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -405,7 +405,8 @@
 					AVFoundation,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = local.videoconverter.VideoConverter;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = VideoConverter;
+				PRODUCT_NAME = Trimcode;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Debug;
@@ -426,7 +427,7 @@
 				ENABLE_PREVIEWS = YES;
 				ENABLE_USER_SCRIPT_SANDBOXING = NO;
 				GENERATE_INFOPLIST_FILE = YES;
-				INFOPLIST_KEY_CFBundleDisplayName = VideoConverter;
+				INFOPLIST_KEY_CFBundleDisplayName = Trimcode;
 				INFOPLIST_KEY_LSApplicationCategoryType = "public.app-category.video";
 				INFOPLIST_KEY_NSHumanReadableCopyright = "";
 				LD_RUNPATH_SEARCH_PATHS = (
@@ -442,7 +443,8 @@
 					AVFoundation,
 				);
 				PRODUCT_BUNDLE_IDENTIFIER = local.videoconverter.VideoConverter;
-				PRODUCT_NAME = "$(TARGET_NAME)";
+				PRODUCT_MODULE_NAME = VideoConverter;
+				PRODUCT_NAME = Trimcode;
 				SWIFT_EMIT_LOC_STRINGS = YES;
 			};
 			name = Release;

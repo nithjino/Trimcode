@@ -81,7 +81,7 @@ struct InspectorView: View {
                             .font(.caption.monospaced())
                             .textSelection(.enabled)
                             .foregroundStyle(.secondary)
-                        Text("Shown for reference. VideoConverter runs FFmpeg directly, never through a shell.")
+                        Text("Shown for reference. Trimcode runs FFmpeg directly, never through a shell.")
                             .secondaryNote()
                     }
                 }

@@ -103,7 +103,7 @@ struct ToolVersionSupportTests {
 
     @Test func classification() {
         #expect(ToolVersionSupport.classify("9.0.2") == .tested(major: 9))
-        #expect(ToolVersionSupport.classify("7.1") == .untested(reason: "FFmpeg 7 has not been tested with VideoConverter."))
+        #expect(ToolVersionSupport.classify("7.1") == .untested(reason: "FFmpeg 7 has not been tested with Trimcode."))
         #expect(ToolVersionSupport.classify("N-1-gabc") == .untested(reason: "Version \"N-1-gabc\" is a development snapshot or unrecognized."))
     }
 

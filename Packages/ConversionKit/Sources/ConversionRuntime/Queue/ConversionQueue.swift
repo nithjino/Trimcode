@@ -267,7 +267,7 @@ public actor ConversionQueue {
                     writer = try AttemptJournalWriter(store: journals, journal: journal)
                 } catch {
                     outputArea.release(reservation)
-                    return .rejected("The file was not saved because VideoConverter couldn't record the step on disk: \(error.localizedDescription)")
+                    return .rejected("The file was not saved because Trimcode couldn't record the step on disk: \(error.localizedDescription)")
                 }
             }
             let publication: OutputArea.Publication
@@ -360,7 +360,7 @@ public actor ConversionQueue {
                 writer = try AttemptJournalWriter(store: journals, journal: AttemptJournal(attemptID: attemptID, jobID: jobID))
             } catch {
                 requeue(at: index, droppingAttempt: true)
-                pause(because: "VideoConverter couldn't record a conversion's progress on disk, so the queue was paused. Check free space on your startup disk, then resume.",
+                pause(because: "Trimcode couldn't record a conversion's progress on disk, so the queue was paused. Check free space on your startup disk, then resume.",
                       detail: error.localizedDescription)
                 commit()
                 return false

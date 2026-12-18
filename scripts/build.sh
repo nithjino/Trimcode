@@ -9,7 +9,7 @@ log_dir="$ARTIFACTS_DIR/build"
 mkdir -p "$log_dir"
 log="$log_dir/build-$configuration.log"
 
-vc_summary "Building VideoConverter ($configuration) with $(xcodebuild -version | tr '\n' ' ')"
+vc_summary "Building Trimcode ($configuration) with $(xcodebuild -version | tr '\n' ' ')"
 if vc_xcodebuild -configuration "$configuration" build >"$log" 2>&1; then
     warnings="$(grep -c ': warning:' "$log" || true)"
     vc_summary "BUILD SUCCEEDED · warnings: $warnings · app: $(vc_app_path "$configuration")"

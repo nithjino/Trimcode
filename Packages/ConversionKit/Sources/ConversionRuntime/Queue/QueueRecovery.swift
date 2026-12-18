@@ -121,7 +121,7 @@ public struct QueueRecovery: Sendable {
                          detail: "FFmpeg process \(pid) from the earlier session may still be running. Its unfinished files are left alone until it exits.")
         case .outputFound(let path, let identity):
             Interruption(kind: .outputFound, stage: .publishing, attemptID: attemptID, outputPath: path, outputFile: identity,
-                         detail: "The converted file had already been saved before VideoConverter stopped.")
+                         detail: "The converted file had already been saved before Trimcode stopped.")
         }
     }
 

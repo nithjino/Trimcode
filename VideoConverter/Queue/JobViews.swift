@@ -416,7 +416,7 @@ struct JobDetailView: View {
                     Button("Remove from List") { jobs.remove(job.id) }
                 }
             case .stillRunning:
-                Text("VideoConverter stopped while converting, and its FFmpeg process may still be running.")
+                Text("Trimcode stopped while converting, and its FFmpeg process may still be running.")
                     .accessibilityIdentifier("interruptionMessage")
                 Text(interruption.detail).foregroundStyle(.secondary)
                 HStack {
@@ -426,7 +426,7 @@ struct JobDetailView: View {
                         .help("Starts again in a new folder; the earlier files are not touched.")
                 }
             case .outputFound:
-                Text("The conversion had finished before VideoConverter stopped.")
+                Text("The conversion had finished before Trimcode stopped.")
                     .accessibilityIdentifier("interruptionMessage")
                 if let path = interruption.outputPath {
                     LabeledContent("File", value: path).textSelection(.enabled)
@@ -486,7 +486,7 @@ struct RecoveryNotesView: View {
             } header: {
                 Text("After Restart")
             } footer: {
-                Text("Files that were not certainly created by VideoConverter are never deleted.")
+                Text("Files that were not certainly created by Trimcode are never deleted.")
             }
             Section {
                 Button("Dismiss") {

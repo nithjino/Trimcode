@@ -145,7 +145,7 @@ struct LogsView: View {
         let now = Calendar.current.dateComponents([.year, .month, .day, .hour, .minute, .second], from: .now)
         let stamp = String(format: "%04d-%02d-%02d at %02d.%02d.%02d", now.year ?? 0, now.month ?? 0, now.day ?? 0,
                            now.hour ?? 0, now.minute ?? 0, now.second ?? 0)
-        panel.nameFieldStringValue = "VideoConverter Log \(stamp).txt"
+        panel.nameFieldStringValue = "Trimcode Log \(stamp).txt"
         guard panel.runModal() == .OK, let url = panel.url else { return }
         let text = Self.text(entries) + "\n"
         Task {

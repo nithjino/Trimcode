@@ -261,7 +261,7 @@ public final class ConversionJob: Sendable, Identifiable {
             if passCount == 2 { continuation.yield(.pass(number, of: passCount)) }
             guard let arguments = FFmpegArguments.encode(plan, inputPath: plan.source.path, outputPath: attempt.stagedOutput, pass: pass,
                                                          assets: assets) else {
-                throw .failed(.internalError, message: "VideoConverter could not prepare this conversion.", recovery: "Report this problem.")
+                throw .failed(.internalError, message: "Trimcode could not prepare this conversion.", recovery: "Report this problem.")
             }
             diagnostics.arguments = [ffmpeg] + arguments
             let encode: ProcessResult
@@ -497,8 +497,8 @@ public final class ConversionJob: Sendable, Identifiable {
     }
 
     private func journalFailure(_ diagnostics: JobDiagnostics) -> JobOutcome {
-        failure(.internalError, "VideoConverter couldn't record this conversion's progress on disk, so it stopped before going further.",
-                "Check that your startup disk has free space and that VideoConverter's Application Support folder is writable, then convert again.",
+        failure(.internalError, "Trimcode couldn't record this conversion's progress on disk, so it stopped before going further.",
+                "Check that your startup disk has free space and that Trimcode's Application Support folder is writable, then convert again.",
                 diagnostics)
     }
 
@@ -511,7 +511,7 @@ public final class ConversionJob: Sendable, Identifiable {
         case .directoryMissing?:
             failure(.destinationMissing, "The destination folder no longer exists.", "Choose another destination.", diagnostics)
         case .directoryNotWritable?:
-            failure(.destinationNotWritable, "VideoConverter can't save files in the destination folder.",
+            failure(.destinationNotWritable, "Trimcode can't save files in the destination folder.",
                     "Choose a folder you can write to.", diagnostics)
         case .unsupportedVolume?:
             failure(.destinationUnsupported, "The destination is not on a local disk.",
@@ -521,7 +521,7 @@ public final class ConversionJob: Sendable, Identifiable {
                     "There is not enough free space at the destination (\(ByteCountFormatter.string(fromByteCount: available, countStyle: .file)) available).",
                     "Free some space or choose another destination.", diagnostics)
         default:
-            failure(.destinationNotWritable, "VideoConverter couldn't prepare the destination folder.",
+            failure(.destinationNotWritable, "Trimcode couldn't prepare the destination folder.",
                     "Choose another destination.", diagnostics)
         }
     }

@@ -179,7 +179,7 @@ public struct QueueStore: Sendable {
         case .failure(.newer(let version)):
             let kept = setAside("newer-v\(version)")
             return Loaded(jobs: [], paused: false, notes: [RecoveryNote(
-                "The saved queue was made by a newer version of VideoConverter, so it was not loaded.",
+                "The saved queue was made by a newer version of Trimcode, so it was not loaded.",
                 detail: kept.map { "It was kept unchanged at \($0)." })])
         case .failure(.older(let version)):
             let kept = setAside("old-v\(version)")

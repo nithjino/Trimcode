@@ -32,7 +32,7 @@ final class ToolSettingsUITests: VCUITestCase {
             throw XCTSkip("FFmpeg is not installed on this machine; capability display not exercised.")
         }
         XCTAssertTrue(settings.staticTexts["Found automatically"].exists || settings.staticTexts["Chosen by you"].exists)
-        let encoders = settings.disclosureTriangles["Encoders used by VideoConverter presets"]
+        let encoders = settings.disclosureTriangles["Encoders used by Trimcode presets"]
         if encoders.exists { encoders.click() }
         Thread.sleep(forTimeInterval: 0.5)
         attach(settings, "m1-settings-tools")

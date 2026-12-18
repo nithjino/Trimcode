@@ -16,7 +16,7 @@ public enum ToolVersionSupport: Sendable, Hashable, Codable {
         }
         return testedMajors.contains(major)
             ? .tested(major: major)
-            : .untested(reason: "FFmpeg \(major) has not been tested with VideoConverter.")
+            : .untested(reason: "FFmpeg \(major) has not been tested with Trimcode.")
     }
 
     /// `9.0.2` → 9, `n7.1-12-gabc` → 7, `7.1.1-tessus` → 7; `N-117000-g…` (git master) → nil.

@@ -41,7 +41,7 @@ struct WorkspaceView: View {
             if case .success(let urls) = result { workspace.add(urls) }
         }
         .frame(minWidth: 1000, minHeight: 680)
-        .navigationTitle(workspace.selectedSource?.fileName ?? "VideoConverter")
+        .navigationTitle(workspace.selectedSource?.fileName ?? "Trimcode")
         .onAppear {
             model.openWorkspace = { openWindow(id: "workspace") }
             workspace.undoManager = undoManager
@@ -289,7 +289,7 @@ struct DetailView: View {
                 ContentUnavailableView {
                     Label("Drop videos here or choose Add Videos.", systemImage: "film.stack")
                 } description: {
-                    Text("VideoConverter inspects each video before you choose a format.")
+                    Text("Trimcode inspects each video before you choose a format.")
                 } actions: {
                     Button("Add Videos…") { workspace.isImporting = true }
                 }

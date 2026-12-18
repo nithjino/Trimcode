@@ -8,7 +8,7 @@ struct VideoConverterApp: App {
 
     var body: some Scene {
         let model = appDelegate.model
-        Window("VideoConverter", id: "workspace") {
+        Window("Trimcode", id: "workspace") {
             WorkspaceView(model: model)
                 .task {
                     await model.jobs.start(maximumRunning: model.preferences.concurrentConversions) // Saved queue and recovery first: local files only.
@@ -108,7 +108,7 @@ struct AppCommands: Commands {
         // The workspace can be closed while conversions continue; this brings it back without the
         // Dock (keyboard and VoiceOver users; section 4.3).
         CommandGroup(before: .windowList) {
-            Button("VideoConverter") { model.openWorkspace?() }
+            Button("Trimcode") { model.openWorkspace?() }
                 .keyboardShortcut("0")
             Divider()
         }

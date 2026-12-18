@@ -88,7 +88,7 @@ public enum AccessoryStaging {
             created.append(path)
             return true
         }
-        let notRecorded = Failure.failed("VideoConverter couldn't record a file it was about to create.")
+        let notRecorded = Failure.failed("Trimcode couldn't record a file it was about to create.")
         // Without an owner's runner, cancelling the calling task stops the running helper.
         let run = run ?? runner.childRun
         // Accessory files must be exactly what was chosen.

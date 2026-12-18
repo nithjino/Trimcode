@@ -50,7 +50,7 @@ jobs:
             version="${base}-dev.${GITHUB_RUN_NUMBER}"
           fi
           echo "version=$version" >> "$GITHUB_OUTPUT"
-          echo "zip=VideoConverter-${version}-macOS-arm64.zip" >> "$GITHUB_OUTPUT"
+          echo "zip=Trimcode-${version}-macOS-arm64.zip" >> "$GITHUB_OUTPUT"
           echo "Version: $version"
 
       - name: Build (Release)
@@ -68,10 +68,10 @@ jobs:
 
       - name: Verify app bundle
         run: |
-          app="$DERIVED_DATA/Build/Products/Release/VideoConverter.app"
+          app="$DERIVED_DATA/Build/Products/Release/Trimcode.app"
           test -d "$app"
           codesign --verify --deep --strict --verbose=2 "$app"
-          lipo -archs "$app/Contents/MacOS/VideoConverter"
+          lipo -archs "$app/Contents/MacOS/Trimcode"
           # FFmpeg must never be bundled or linked.
           if find "$app" -iname '*ffmpeg*' -o -iname '*ffprobe*' -o -iname 'libav*' | grep -q .; then
             echo "::error::FFmpeg binaries or libraries found inside the app bundle"
@@ -83,7 +83,7 @@ jobs:
         run: |
           mkdir -p "$DIST"
           ditto -c -k --sequesterRsrc --keepParent \
-            "$DERIVED_DATA/Build/Products/Release/VideoConverter.app" \
+            "$DERIVED_DATA/Build/Products/Release/Trimcode.app" \
             "$DIST/${{ steps.version.outputs.zip }}"
           (cd "$DIST" && shasum -a 256 "${{ steps.version.outputs.zip }}" > "${{ steps.version.outputs.zip }}.sha256")
           ls -l "$DIST"
@@ -91,7 +91,7 @@ jobs:
       - name: Upload workflow artifact
         uses: actions/upload-artifact@v4
         with:
-          name: VideoConverter-${{ steps.version.outputs.version }}
+          name: Trimcode-${{ steps.version.outputs.version }}
           path: build/dist/*
           if-no-files-found: error
 
@@ -116,7 +116,7 @@ jobs:
             prerelease=false
             [[ "$TAG" == *-* ]] && prerelease=true
             gh release create "$TAG" "${files[@]}" \
-              --title "VideoConverter ${{ steps.version.outputs.version }}" \
+              --title "Trimcode ${{ steps.version.outputs.version }}" \
               --generate-notes \
               --prerelease="$prerelease"
           fi

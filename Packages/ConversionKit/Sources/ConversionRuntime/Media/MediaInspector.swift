@@ -25,13 +25,13 @@ public enum InspectionError: Error, Sendable, Hashable {
         switch self {
         case .notAbsolute, .notFound: "The file could not be found."
         case .notAFile: "Only files can be converted, not folders or packages."
-        case .unreadable: "VideoConverter does not have permission to read this file."
+        case .unreadable: "Trimcode does not have permission to read this file."
         case .launchFailed: "FFprobe could not be started."
         case .canceled: "Inspecting the file was canceled."
         case .timedOut: "Inspecting the file took too long."
-        case .outputTooLarge: "The file describes more streams or metadata than VideoConverter can inspect."
+        case .outputTooLarge: "The file describes more streams or metadata than Trimcode can inspect."
         case .unreadableMedia: "FFprobe could not read this file. It may be damaged or in a format FFmpeg does not support."
-        case .invalidProbeOutput: "FFprobe returned information VideoConverter could not understand."
+        case .invalidProbeOutput: "FFprobe returned information Trimcode could not understand."
         case .notMedia, .noStreams: "This file does not contain audio or video."
         case .changedDuringInspection: "The file changed while it was being inspected."
         }

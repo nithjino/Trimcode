@@ -19,8 +19,8 @@ struct ToolSetupView: View {
         } description: {
             VStack(spacing: 10) {
                 Text(explicitSelectionFailed
-                     ? "VideoConverter keeps using the programs you chose and does not switch to another installation on its own."
-                     : "They are installed separately from VideoConverter, for example with Homebrew. VideoConverter never installs or changes them.")
+                     ? "Trimcode keeps using the programs you chose and does not switch to another installation on its own."
+                     : "They are installed separately from Trimcode, for example with Homebrew. Trimcode never installs or changes them.")
                 if let report {
                     VStack(alignment: .leading, spacing: 6) {
                         ForEach(ToolKind.allCases, id: \.self) { kind in

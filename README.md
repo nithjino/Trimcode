@@ -1,4 +1,4 @@
-# VideoConverter
+# Trimcode
 
 Convert a video and make simple edits in the same window. Trim it, crop it,
 blur a license plate or add a caption, then export the format you need. You
@@ -61,20 +61,21 @@ FFmpeg versions may work, and the app labels them as untested.
 
 ## Install
 
-1. Download `VideoConverter-<version>-macOS-arm64.zip` from
+1. Download `Trimcode-<version>-macOS-arm64.zip` from
    [Releases](../../releases), unzip it, and move the app to `/Applications`.
 2. The build isn't notarized, so macOS blocks the first launch. Open it once,
    then click **Open Anyway** in **System Settings › Privacy & Security**. Or
    run:
 
    ```bash
-   xattr -dr com.apple.quarantine /Applications/VideoConverter.app
+   xattr -dr com.apple.quarantine /Applications/Trimcode.app
    ```
 
 ## Build from source
 
-You need Xcode 27 with Swift 6.4. Open `VideoConverter.xcodeproj` and run the
-**VideoConverter** scheme, or build from the command line:
+You need Xcode 27 with Swift 6.4. The project still uses the old working name.
+Open `VideoConverter.xcodeproj` and run the **VideoConverter** scheme, or build
+from the command line:
 
 ```bash
 ./scripts/build.sh Release
@@ -111,3 +112,8 @@ never through a shell, and keeps that work off the main thread.
 The [release workflow](.github/workflows/release.yml) builds the app on every
 push and pull request. Pushing a tag such as `v1.0.0` also creates a GitHub
 release with the zipped app and its SHA-256 checksum.
+
+## License
+
+MIT. See [LICENSE](LICENSE). FFmpeg is not included. It is a separate program
+under its own license.

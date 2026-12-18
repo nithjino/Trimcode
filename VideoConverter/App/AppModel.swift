@@ -55,7 +55,7 @@ final class AppModel {
         self.options = options
         logger = LogSink(store: log)
         runner = ProcessRunner(observer: logger.processObserver)
-        logger.record(.tools, "VideoConverter started", details: Bundle.main.bundleURL.path(percentEncoded: false))
+        logger.record(.tools, "Trimcode started", details: Bundle.main.bundleURL.path(percentEncoded: false))
         let discovery = options.simulateMissingTools
             ? ToolDiscovery(runner: runner, policy: .none, environmentPATH: nil)
             : ToolDiscovery(runner: runner)

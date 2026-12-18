@@ -557,7 +557,7 @@ public enum Planner {
         guard let capabilities else {
             if !issues.contains(.capabilitiesUnconfirmed) {
                 issues.note(.capabilitiesUnconfirmed, "tools",
-                            "VideoConverter could not read which components this FFmpeg includes. The conversion will show whether it works.",
+                            "Trimcode could not read which components this FFmpeg includes. The conversion will show whether it works.",
                             severity: .warning)
             }
             return

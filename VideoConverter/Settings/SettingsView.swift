@@ -201,7 +201,7 @@ struct ToolsSettingsView: View {
                         .disabled(model.explicitSelection == nil)
                 }
             } footer: {
-                Text("VideoConverter uses FFmpeg and FFprobe that you install and maintain. It never downloads, installs, or modifies them.")
+                Text("Trimcode uses FFmpeg and FFprobe that you install and maintain. It never downloads, installs, or modifies them.")
             }
         }
         .formStyle(.grouped)
@@ -258,7 +258,7 @@ struct ToolsSettingsView: View {
             Section {
                 LabeledContent("Listed components",
                                value: "\(set.encoders.count) encoders · \(set.muxers.count) formats · \(set.filters.count) filters")
-                DisclosureGroup("Encoders used by VideoConverter presets") {
+                DisclosureGroup("Encoders used by Trimcode presets") {
                     ForEach(CuratedCapabilities.encoders, id: \.self) { name in
                         CapabilityRow(name: name, listed: set.listsEncoder(name))
                     }
@@ -297,7 +297,7 @@ struct ToolsSettingsView: View {
     private func issueDescription(_ issue: ToolConfigurationStore.LoadIssue) -> String {
         switch issue {
         case .unreadable: "Your saved tool choice could not be read, so tools were found automatically."
-        case .unsupportedSchema: "Your saved tool choice came from a newer version of VideoConverter, so tools were found automatically."
+        case .unsupportedSchema: "Your saved tool choice came from a newer version of Trimcode, so tools were found automatically."
         }
     }
 }
