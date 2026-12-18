@@ -370,8 +370,9 @@ struct QueueTests {
         #expect(FileManager.default.fileExists(atPath: store.file.path(percentEncoded: false)))
     }
 
-    /// Version 1 lacked the D29 and D34 keys, version 2 the D34 keys.
-    @Test(arguments: [(1, ["blurs", "normalizeLoudness", "joinedClips", "joined"]), (2, ["joinedClips", "joined"])])
+    /// Version 1 lacked the D29, D34, and D41 keys, version 2 the D34 and D41 keys, version 3 the D41 key.
+    @Test(arguments: [(1, ["blurs", "normalizeLoudness", "joinedClips", "joined", "toneMapHDR"]),
+                      (2, ["joinedClips", "joined", "toneMapHDR"]), (3, ["toneMapHDR"])])
     func olderQueuesLoadWithoutNewerEditFields(version: Int, missing: [String]) throws {
         let scratch = try Scratch()
         let source = scratch.path("s.mp4")

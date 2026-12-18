@@ -286,7 +286,7 @@ final class WorkspaceUITests: VCUITestCase {
         wait(60, "Convert is enabled") { convert.exists && convert.isEnabled }
         let still = app.images.matching(NSPredicate(format: "label BEGINSWITH 'Source frame'")).firstMatch
         wait(30, "an FFmpeg still stands in for playback") { still.exists }
-        XCTAssertTrue(app.staticTexts["This video can't be played here, but it can still be converted. Showing still frames."].exists)
+        XCTAssertTrue(app.staticTexts["This video can't be played here. Showing still frames."].exists)
         attach(app, "m5-unplayable-source")
         convert.click()
         wait(60, "conversion completes") { self.status(app).contains("Completed") }

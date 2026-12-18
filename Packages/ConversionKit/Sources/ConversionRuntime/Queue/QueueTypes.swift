@@ -121,7 +121,7 @@ public struct RecoveryNote: Sendable, Hashable, Identifiable {
 /// The saved queue (schema-versioned; section 9.3).
 public struct QueueSnapshot: Sendable, Hashable, Codable {
     /// 2: edits gained `blurs` and `normalizeLoudness` (decision D29).
-    public static let currentSchemaVersion = 3
+    public static let currentSchemaVersion = 4
 
     public var schemaVersion: Int
     public var jobs: [QueueJob]
@@ -204,7 +204,7 @@ public struct QueueStore: Sendable {
     /// (no blurs, loudness unchanged). Both are the only saved types with a `fadeAudio` key
     /// (`rangeConversion` would also match a `VideoFilter` case).
     /// Version 1 → 2 added `blurs` and `normalizeLoudness` (D29); 2 → 3 added `joinedClips` and
-    /// `joined` (D34). Every edit recipe and timeline plan (the objects with `fadeAudio`) gets each
+    /// `joined` (D34); 3 → 4 added `toneMapHDR` (D41). Every edit recipe and timeline plan (the objects with `fadeAudio`) gets each
     /// missing field at its default; the decoder ignores the one that belongs to the other type.
     static func migrate(_ data: Data) -> Data? {
         func migrate(_ value: Any) -> Any {
@@ -216,6 +216,7 @@ public struct QueueStore: Sendable {
                 if object["normalizeLoudness"] == nil { object["normalizeLoudness"] = false }
                 if object["joinedClips"] == nil { object["joinedClips"] = [Any]() }
                 if object["joined"] == nil { object["joined"] = [Any]() }
+                if object["toneMapHDR"] == nil { object["toneMapHDR"] = false }
             }
             return object
         }

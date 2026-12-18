@@ -142,6 +142,48 @@ struct PlannerTests {
         #expect(blockingCodes(outcome) == [.orientationUnsupported])
     }
 
+    /// D41: HDR converts only with Tone Map on; the export then tone-maps first and needs zscale and
+    /// tonemap. D42: the Source still is never tone-mapped.
+    @Test func hdrConvertsOnlyWhenToneMapped() throws {
+        var withFilters = capabilities()
+        withFilters.filters = ["zscale", "tonemap"]
+        let (outcome, _, media) = try plan("hdr-tagged", edit: { $0.edits.toneMapHDR = true }, capabilities: withFilters)
+        let toneMapped = try planned(outcome)
+        let video = try #require(toneMapped.video)
+        #expect(video.filters.first == .toneMapToSDR(hlg: false))
+        let arguments = try #require(FFmpegArguments.encode(toneMapped, inputPath: "/in", outputPath: "/out"))
+        let chain = try #require(arguments.firstIndex(of: "-filter:v").map { arguments[$0 + 1] })
+        #expect(chain.hasPrefix("zscale=tin=smpte2084:pin=bt2020:min=bt2020nc:t=linear"))
+        #expect(chain.contains("tonemap=tonemap=hable") && chain.contains("zscale=t=bt709:m=bt709:r=tv"))
+
+        #expect(blockingCodes(try plan("hdr-tagged", edit: { $0.edits.toneMapHDR = true }).0) == [.filterUnavailable],
+                "an FFmpeg without zscale/tonemap can't tone-map")
+
+        let stream = try #require(media.videoStreams.first)
+        let hdr = try #require(stream.video)
+        let still = try #require(PreviewArguments.sourceStill(sourcePath: "/in", videoStreamIndex: stream.index, video: hdr,
+                                                               at: .zero, outputPath: "/out.png"))
+        #expect(!still.contains { $0.contains("tonemap") }, "Source stills stay HDR (D42)")
+    }
+
+    /// D43: an HDR sample that isn't tone-mapped stays 10-bit HEVC; otherwise 8-bit H.264.
+    @Test func hdrSamplesStayTenBit() throws {
+        let video = try #require(try asset("av-basic").videoStreams.first?.video)
+        let compiled = try #require(EditCompiler.compile(.none, video: video, sourceDuration: .seconds(10), alignment: .none).edits)
+        let window = try #require(TimeRange(start: .zero, end: .seconds(5)))
+        let hdr = try #require(PreviewArguments.sample(sourcePath: "/in", videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2,
+                                                       edits: compiled, window: window, outputPath: "/out.mp4", hdr: true))
+        #expect(hdr.adjacent("-c:v", "hevc_videotoolbox") && hdr.adjacent("-pix_fmt", "p010le") && hdr.adjacent("-tag:v", "hvc1"))
+        let sdr = try #require(PreviewArguments.sample(sourcePath: "/in", videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2,
+                                                       edits: compiled, window: window, outputPath: "/out.mp4"))
+        #expect(sdr.adjacent("-c:v", "libx264") && sdr.adjacent("-pix_fmt", "yuv420p"))
+    }
+
+    @Test func toneMapIsIgnoredForSDR() throws {
+        let toneMapped = try planned(try plan("av-basic", edit: { $0.edits.toneMapHDR = true }).0)
+        #expect(toneMapped.video?.filters.contains(.toneMapToSDR(hlg: false)) == false)
+    }
+
     @Test func invalidSelectionsAndMissingCapabilitiesBlock() throws {
         #expect(blockingCodes(try plan("av-basic", edit: { $0.videoStreamIndex = 1 }).0) == [.videoStreamInvalid])
         #expect(blockingCodes(try plan("av-basic", edit: { $0.videoStreamIndex = 9 }).0) == [.videoStreamInvalid])

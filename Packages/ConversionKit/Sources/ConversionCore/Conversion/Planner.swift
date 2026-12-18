@@ -191,9 +191,9 @@ public enum Planner {
         }
         let videoIndex = stream.index
         let field = "source.streams[\(videoIndex)]"
-        if !audioOnly, video.dynamicRange == .hdrPQ || video.dynamicRange == .hdrHLG {
-            issues.block(.hdrUnsupported, field, "This video is HDR. This version converts standard-dynamic-range video only.",
-                         "Choose an SDR version of the video.")
+        if !audioOnly, video.isHDR, !settings.edits.toneMapHDR {
+            issues.block(.hdrUnsupported, field, "This video is HDR. It can be converted only as standard dynamic range (SDR).",
+                         "Turn on Tone Map HDR to SDR in the Video section.")
         }
         if !audioOnly, video.hasAlpha {
             issues.block(.alphaUnsupported, field, "This video has transparency, which this version cannot preserve.",

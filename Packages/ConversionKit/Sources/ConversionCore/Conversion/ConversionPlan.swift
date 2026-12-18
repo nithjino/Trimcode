@@ -21,6 +21,9 @@ public enum VideoFilter: Sendable, Hashable, Codable {
     case rangeConversion(RangeConversion)
     /// GIF's 256-color palette from the whole video, applied last (D35).
     case palette(colors: Int)
+    /// HDR (BT.2020 PQ, or HLG when `hlg`) to SDR BT.709 limited range with the Hable curve
+    /// (D41). zscale also sets the frames' color tags, so the encoder writes BT.709.
+    case toneMapToSDR(hlg: Bool)
 
     var graphSyntax: String {
         switch self {
@@ -49,6 +52,9 @@ public enum VideoFilter: Sendable, Hashable, Codable {
             }
         case .palette(let colors):
             "split[pal0][pal1];[pal0]palettegen=max_colors=\(colors):stats_mode=diff[pal2];[pal1][pal2]paletteuse=dither=bayer:bayer_scale=3"
+        case .toneMapToSDR(let hlg):
+            "zscale=tin=\(hlg ? "arib-std-b67" : "smpte2084"):pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,"
+                + "zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p10le"
         }
     }
 

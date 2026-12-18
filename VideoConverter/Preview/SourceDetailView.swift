@@ -11,6 +11,8 @@ struct SourceDetailView: View {
     let asset: MediaAsset
     @State private var preview: PreviewModel
     @State private var trimKeyMonitor: Any?
+    /// Source or Edited stays as chosen when another source is selected.
+    @SceneStorage("previewMode") private var lastMode: PreviewModel.Mode = .source
 
     init(model: AppModel, sourceID: String, asset: MediaAsset, url: URL) {
         self.model = model
@@ -72,7 +74,10 @@ struct SourceDetailView: View {
                 preview.editedTime = .zero
             }
         }
-        .onChange(of: preview.mode) { preview.pause() }
+        .onChange(of: preview.mode) {
+            preview.pause()
+            lastMode = preview.mode
+        }
         .focusedSceneValue(\.framePreview, preview)
         // A change to the picture (an image, a blur, a caption, a crop, ...) is only visible in
         // Edited, so the preview switches there (decision D31).
@@ -80,6 +85,7 @@ struct SourceDetailView: View {
             if old != nil, old != new, preview.mode == .source, !preview.cropEditing { preview.mode = .edited }
         }
         .onAppear {
+            preview.mode = lastMode
             trimKeyMonitor = NSEvent.addLocalMonitorForEvents(matching: .keyDown) { event in
                 // Local monitors run on the main thread.
                 MainActor.assumeIsolated { handleTrimKey(event) } ? nil : event
@@ -201,12 +207,13 @@ struct SourceDetailView: View {
     @ViewBuilder
     private func previewArea(compiled: CompiledEdits?) -> some View {
         VStack(spacing: 8) {
+            // Clipped as a whole: clipping the content rounded the corners of a fitted still.
             ZStack {
-                RoundedRectangle(cornerRadius: 8).fill(.black)
+                Color.black
                 content(compiled: compiled)
-                    .clipShape(RoundedRectangle(cornerRadius: 8))
                 statusOverlay
             }
+            .clipShape(RoundedRectangle(cornerRadius: 8))
             .contextMenu {
                 Button("Save Frame") { saveFrame() }
                     .disabled(preview.saveFrameBlockedReason(model: model) != nil)
@@ -295,6 +302,7 @@ struct SourceDetailView: View {
         if let still = preview.still {
             Image(nsImage: still)
                 .resizable()
+                .allowedDynamicRange(.high) // HDR stills as HDR on screens that can (D42); SDR stills are unaffected.
                 .interpolation(.medium)
                 .aspectRatio(contentMode: .fit)
         } else {
@@ -319,7 +327,7 @@ struct SourceDetailView: View {
             }
         }
         if preview.mode == .source, preview.playability == .unplayable, !preview.cropEditing {
-            Text("This video can't be played here, but it can still be converted. Showing still frames.")
+            Text("This video can't be played here. Showing still frames.")
                 .font(.caption).previewBanner(.top, padding: 6)
         }
         if case .failed(let message) = preview.sampleState, preview.mode == .edited {

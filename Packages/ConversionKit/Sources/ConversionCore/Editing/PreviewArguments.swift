@@ -78,9 +78,11 @@ public enum PreviewArguments {
     }
 
     /// A short playable proxy of the edited timeline over edited `window`, with the selected
-    /// audio (stereo at most) trimmed by the same input window as the video.
+    /// audio (stereo at most) trimmed by the same input window as the video. `hdr`: the picture
+    /// stays HDR (not tone-mapped), so it is encoded as 10-bit HEVC that keeps its PQ/HLG tags (D43).
     public static func sample(sourcePath: String, videoStreamIndex: Int, audioStreamIndex: Int?, audioChannels: Int,
-                              edits: CompiledEdits, window: TimeRange, outputPath: String, assets: AuxiliaryAssets = .none) -> [String]? {
+                              edits: CompiledEdits, window: TimeRange, outputPath: String, assets: AuxiliaryAssets = .none,
+                              hdr: Bool = false) -> [String]? {
         if let timeline = edits.timeline {
             // Same graph as the export (audio included), cut to `window` on the output side, so the
             // sample's origin is `window.start` on the edited timeline.
@@ -95,7 +97,7 @@ public enum PreviewArguments {
             arguments += ["-map_metadata", "-1", "-map_chapters", "-1",
                           "-ss", Timecode.ffmpegSeconds(window.start), "-t", Timecode.ffmpegSeconds(window.duration),
                           "-fps_mode", "passthrough", "-enc_time_base:v", "filter"]
-            return arguments + mp4(audioChannels: graph.audioLabel != nil ? audioChannels : nil, outputPath)
+            return arguments + mp4(audioChannels: graph.audioLabel != nil ? audioChannels : nil, hdr: hdr, outputPath)
         }
         guard let start = sourceTime(forEdited: window.start, edits: edits),
               let end = start.adding(window.duration),
@@ -109,13 +111,14 @@ public enum PreviewArguments {
         let filters = edits.filters + fit(width: edits.width, height: edits.height, maximum: maximumSampleSide, even: true)
         if !filters.isEmpty { arguments += ["-filter:v", VideoFilter.chain(filters)] }
         arguments += ["-fps_mode", "passthrough", "-enc_time_base:v", "filter"] // As the export does.
-        return arguments + mp4(audioChannels: audioStreamIndex != nil ? audioChannels : nil, outputPath)
+        return arguments + mp4(audioChannels: audioStreamIndex != nil ? audioChannels : nil, hdr: hdr, outputPath)
     }
 
     /// Unedited, upright, square-pixel source frame at source time `time`: the reference
     /// picture for Source mode stills and crop editing.
     public static func sourceStill(sourcePath: String, videoStreamIndex: Int, video: VideoProperties,
                                    at time: MediaTime, outputPath: String, maximumSide: Int? = maximumStillSide) -> [String]? {
+        // HDR stays HDR: the PNG is 16-bit with its PQ/HLG tag, shown as HDR where the screen can (D42).
         guard let reference = EditCompiler.compile(.none, video: video, sourceDuration: nil, alignment: .none).edits else { return nil }
         return still(sourcePath: sourcePath, videoStreamIndex: videoStreamIndex, edits: reference, at: time, outputPath: outputPath,
                      maximumSide: maximumSide)
@@ -140,9 +143,12 @@ public enum PreviewArguments {
             + ["-f", "image2", "-update", "1", "file:" + outputPath]
     }
 
-    /// The sample's H.264 video, AAC audio (stereo at most; none when `audioChannels` is `nil`), and fast-start MP4.
-    private static func mp4(audioChannels: Int?, _ outputPath: String) -> [String] {
-        var arguments = ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+    /// The sample's H.264 video (HDR: Apple's 10-bit HEVC, tagged `hvc1` so AVPlayer plays it), AAC
+    /// audio (stereo at most; none when `audioChannels` is `nil`), and fast-start MP4.
+    private static func mp4(audioChannels: Int?, hdr: Bool, _ outputPath: String) -> [String] {
+        var arguments = hdr
+            ? ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-pix_fmt", "p010le", "-q:v", "65", "-tag:v", "hvc1"]
+            : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
         if let audioChannels {
             arguments += ["-c:a", "aac", "-b:a", "128k", "-ac", String(min(max(audioChannels, 1), 2))]
         } else {

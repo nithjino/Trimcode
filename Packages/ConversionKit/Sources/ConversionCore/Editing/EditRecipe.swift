@@ -35,6 +35,9 @@ public struct EditRecipe: Sendable, Hashable, Codable {
     public var denoise: Denoise = .off
     /// Explicit SDR full/limited range conversion: changes samples and the range tag together.
     public var rangeConversion: RangeConversion = .keep
+    /// Tone-map an HDR source to SDR (D41); without it HDR can't be converted. Ignored for SDR
+    /// sources and audio-only formats, so it is not a picture edit there.
+    public var toneMapHDR = false
     /// Fades inside the output duration (they never extend it).
     public var fadeIn: MediaTime?
     public var fadeOut: MediaTime?

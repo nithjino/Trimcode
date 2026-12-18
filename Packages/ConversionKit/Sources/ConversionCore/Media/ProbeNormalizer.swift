@@ -176,8 +176,8 @@ public enum ProbeNormalizer {
             switch video.dynamicRange {
             case .hdrPQ, .hdrHLG:
                 notes.append(ValidationIssue(.hdrUnsupported, .warning, field: field,
-                                             message: "Video track \(stream.index) is HDR. This version converts standard-dynamic-range video only.",
-                                             recovery: "Choose an SDR version of the video."))
+                                             message: "Video track \(stream.index) is HDR. It can be converted only as standard dynamic range (SDR).",
+                                             recovery: "Turn on Tone Map HDR to SDR in the Video section."))
             case .sdr, .unspecified:
                 break
             }

@@ -180,6 +180,9 @@ public struct VideoProperties: Sendable, Hashable, Codable {
         return orientation.swapsDimensions ? (size.height, size.width) : size
     }
 
+    /// PQ or HLG: converted only when tone-mapped to SDR (decision D41).
+    public var isHDR: Bool { dynamicRange == .hdrPQ || dynamicRange == .hdrHLG }
+
     public var isInterlaced: Bool {
         guard let fieldOrder else { return false }
         return ["tt", "bb", "tb", "bt"].contains(fieldOrder)

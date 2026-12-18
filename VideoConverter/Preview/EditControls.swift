@@ -305,7 +305,7 @@ struct LayerRectOverlay: View {
         let x = rect.x - content.x, y = rect.y - content.y
         let pointsPerPixel = content.width / Double(max(pictureWidth, 1))
         return ZStack(alignment: .topLeading) {
-            Image(nsImage: base).resizable().frame(width: content.width, height: content.height)
+            Image(nsImage: base).resizable().allowedDynamicRange(.high).frame(width: content.width, height: content.height)
             switch item.content {
             case .image(let opacity):
                 if let image {
@@ -317,7 +317,7 @@ struct LayerRectOverlay: View {
             case .blur(let strength):
                 let shown = shownRect(item)
                 let radius = BlurRegion(x: shown.x, y: shown.y, width: shown.width, height: shown.height, strength: strength).radius
-                Image(nsImage: base).resizable()
+                Image(nsImage: base).resizable().allowedDynamicRange(.high)
                     .frame(width: content.width, height: content.height)
                     .blur(radius: Double(radius) * pointsPerPixel * 0.6, opaque: true)
                     .mask(alignment: .topLeading) {

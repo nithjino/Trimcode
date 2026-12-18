@@ -1,6 +1,7 @@
 import AppKit
 import SwiftUI
 import UserNotifications
+import VideoToolbox
 
 @main
 struct VideoConverterApp: App {
@@ -17,7 +18,7 @@ struct VideoConverterApp: App {
                     await EvidenceWriter.writeRequestedEvidence(model: model)
                 }
         }
-        .defaultSize(width: 1180, height: 780)
+        .defaultSize(width: 1320, height: 780)
         .windowResizability(.contentMinSize)
         // D12: the single workspace window always appears at launch; scene restoration is off
         // because a persisted zero-window state stranded the app without a window (M0).
@@ -55,6 +56,8 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
     func applicationWillFinishLaunching(_ notification: Notification) {
         UNUserNotificationCenter.current().delegate = self
+        // macOS's VP9 decoder is opt-in; with it AVPlayer plays VP9 MP4s in Source (decision D40).
+        VTRegisterSupplementalVideoDecoderIfAvailable(kCMVideoCodecType_VP9)
     }
 
     /// Clicking a finished conversion's notification reveals its file; any other opens the workspace.

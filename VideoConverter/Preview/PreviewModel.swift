@@ -1,5 +1,6 @@
 import AppKit
 import AVFoundation
+import CoreVideo
 import ConversionCore
 import ConversionRuntime
 import Observation
@@ -167,7 +168,8 @@ final class PreviewModel {
             // The file is read off the main actor; only the small decoded image is made here.
             let data = await Self.read(url)
             guard !Task.isCancelled, key == currentStillKey(model: model) else { return }
-            still = data.flatMap(NSImage.init(data:))
+            let video = stillVideo(key.videoStreamIndex, edited: key.content.isEdited, model: model)
+            still = data.flatMap { Self.still($0, video: video) }
             stillKey = key
             stillState = still == nil ? .failed("The preview image could not be read.") : .ready
             if layerDrag?.released == true { layerDrag = nil }
@@ -189,6 +191,69 @@ final class PreviewModel {
             PreviewArguments.sourceStill(sourcePath: path, videoStreamIndex: index, video: video, at: time, outputPath: output,
                                          maximumSide: maximumSide)
         }
+    }
+
+    /// A still as AVPlayer would show it: retagged with `displayColorSpace(video)`. FFmpeg's
+    /// pixels already match AVFoundation's decode; only the color space they are read in differed
+    /// (ImageIO reads a BT.709 PNG as the ICC BT.709 profile, darker than Core Media's).
+    nonisolated static func still(_ data: Data, video: VideoProperties?) -> NSImage? {
+        guard let image = cgImage(data, video: video) else { return nil }
+        return NSImage(cgImage: image, size: .zero)
+    }
+
+    nonisolated static func cgImage(_ data: Data, video: VideoProperties?) -> CGImage? {
+        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
+              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
+        guard let video, let space = displayColorSpace(video), let retagged = image.copy(colorSpace: space) else { return image }
+        return retagged
+    }
+
+    /// The stream's properties as the still's pixels carry them: an edited HDR still with Tone
+    /// Map on is BT.709 SDR (D41); every other HDR still keeps its HDR tags (D42).
+    private func stillVideo(_ index: Int?, edited: Bool, model: AppModel) -> VideoProperties? {
+        guard let index, var video = model.workspace.source(sourceID)?.asset?.stream(at: index)?.video else { return nil }
+        if video.isHDR, edited, model.workspace.draft(for: sourceID)?.settings.edits.toneMapHDR == true {
+            (video.colorPrimaries, video.colorTransfer, video.colorSpace) = ("bt709", "bt709", "bt709")
+            video.dynamicRange = .sdr
+        }
+        return video
+    }
+
+    /// The color space AVPlayer shows an SDR `video` in: Core Video's, from the stream's tags.
+    /// Missing tags are guessed as Core Media does for untagged video (SD: BT.601, else BT.709).
+    /// `nil` for HDR or a tag Core Video has no name for; such stills keep ImageIO's reading.
+    /// shortcut: an untagged HD source's PNG is still converted with FFmpeg's BT.601 matrix, so
+    /// its colors can differ slightly; pass the guessed matrix to FFmpeg if that shows up.
+    nonisolated static func displayColorSpace(_ video: VideoProperties) -> CGColorSpace? {
+        guard video.dynamicRange == .sdr || video.dynamicRange == .unspecified else { return nil }
+        let standardDefinition = max(video.width, video.height) <= 720 && min(video.width, video.height) <= 576
+        let pal = standardDefinition && min(video.width, video.height) == 576
+        let primaries: CFString? = switch video.colorPrimaries ?? (standardDefinition ? (pal ? "bt470bg" : "smpte170m") : "bt709") {
+        case "bt709": kCVImageBufferColorPrimaries_ITU_R_709_2
+        case "smpte170m", "smpte240m": kCVImageBufferColorPrimaries_SMPTE_C
+        case "bt470bg": kCVImageBufferColorPrimaries_EBU_3213
+        case "bt2020": kCVImageBufferColorPrimaries_ITU_R_2020
+        case "smpte432": kCVImageBufferColorPrimaries_P3_D65
+        default: nil
+        }
+        // BT.601 and BT.2020 SDR use BT.709's curve; Core Video names only the 709 one for 601.
+        let transfer: CFString? = switch video.colorTransfer ?? "bt709" {
+        case "bt709", "smpte170m", "bt470bg": kCVImageBufferTransferFunction_ITU_R_709_2
+        case "bt2020-10", "bt2020-12": kCVImageBufferTransferFunction_ITU_R_2020
+        case "iec61966-2-1": kCVImageBufferTransferFunction_sRGB
+        default: nil
+        }
+        let matrix: CFString? = switch video.colorSpace ?? (standardDefinition ? "smpte170m" : "bt709") {
+        case "bt709": kCVImageBufferYCbCrMatrix_ITU_R_709_2
+        case "smpte170m", "bt470bg": kCVImageBufferYCbCrMatrix_ITU_R_601_4
+        case "bt2020nc": kCVImageBufferYCbCrMatrix_ITU_R_2020
+        default: nil
+        }
+        guard let primaries, let transfer, let matrix else { return nil }
+        let attachments: [CFString: CFString] = [kCVImageBufferColorPrimariesKey: primaries,
+                                                 kCVImageBufferTransferFunctionKey: transfer,
+                                                 kCVImageBufferYCbCrMatrixKey: matrix]
+        return CVImageBufferCreateColorSpaceFromAttachments(attachments as CFDictionary)?.takeRetainedValue()
     }
 
     /// Reads a preview file off the main actor (code review R06).
@@ -285,7 +350,8 @@ final class PreviewModel {
                 PreviewArguments.still(sourcePath: path, videoStreamIndex: index, edits: base, at: time, outputPath: output, assets: assets)
             }
             guard !Task.isCancelled, case .success(let url) = result else { return }
-            let still = await Self.read(url).flatMap(NSImage.init(data:))
+            let video = stillVideo(index, edited: true, model: model)
+            let still = await Self.read(url).flatMap { Self.still($0, video: video) }
             var image: NSImage?
             if let imagePath { image = await Self.read(URL(filePath: imagePath)).flatMap(NSImage.init(data:)) }
             guard !Task.isCancelled, layerDrag?.layer == layer else { return }
@@ -318,11 +384,12 @@ final class PreviewModel {
         let audioIndex = draft.settings.selectedAudio(in: asset)?.index
         let path = asset.source.path
         let revision = draft.revision
+        let hdr = draft.settings.selectedVideo(in: asset)?.video.isHDR == true && !draft.settings.edits.toneMapHDR
         sampleState = .preparing
         sampleTask = Task {
             let result = await model.preview(sourceID, kind: .sample, edits: edits) { output, assets in
                 PreviewArguments.sample(sourcePath: path, videoStreamIndex: index, audioStreamIndex: audioIndex,
-                                        audioChannels: channels, edits: edits, window: window, outputPath: output, assets: assets)
+                                        audioChannels: channels, edits: edits, window: window, outputPath: output, assets: assets, hdr: hdr)
             }
             // A sample made for an older draft is never shown as the current edit.
             guard !Task.isCancelled, model.workspace.draft(for: sourceID)?.revision == revision else { return }
@@ -401,8 +468,9 @@ final class PreviewModel {
         case .success(let url):
             let fileName = OutputNaming.frameFileName(sourceFileName: asset.source.fileName, time: time)
             let directory = draft.settings.outputDirectory, area = model.outputArea
+            let video = stillVideo(key.videoStreamIndex, edited: key.content.isEdited, model: model)
             do {
-                let path = try await Self.publishFrame(url, directory: directory, fileName: fileName, area: area)
+                let path = try await Self.publishFrame(url, video: video, directory: directory, fileName: fileName, area: area)
                 savedFrame = .saved(path: path)
                 model.logger.record(.workspace, "Saved frame \(path)")
             } catch {
@@ -417,16 +485,32 @@ final class PreviewModel {
         if stillState == .preparing { await refreshStill(currentStillKey(model: model), model: model) }
     }
 
+    /// The frame as a PNG carrying the ICC profile of `displayColorSpace(video)`, so other apps
+    /// show it as the preview does. Written from the decoded image, which leaves out FFmpeg's cICP
+    /// chunk (readers prefer cICP over an ICC profile). Without that color space, a plain copy.
+    nonisolated static func writeFrame(_ url: URL, video: VideoProperties?, to destination: URL) throws {
+        guard let video, displayColorSpace(video) != nil else {
+            try FileManager.default.copyItem(at: url, to: destination)
+            return
+        }
+        guard let image = cgImage(try Data(contentsOf: url), video: video),
+              let output = CGImageDestinationCreateWithURL(destination as CFURL, "public.png" as CFString, 1, nil) else {
+            throw CocoaError(.fileWriteUnknown)
+        }
+        CGImageDestinationAddImage(output, image, nil)
+        guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
+    }
+
     /// Copies a rendered frame into `directory` through the output area's staging and
     /// exclusive rename (section 9.1): an existing file is never replaced.
-    nonisolated private static func publishFrame(_ url: URL, directory: String, fileName: String,
+    nonisolated private static func publishFrame(_ url: URL, video: VideoProperties?, directory: String, fileName: String,
                                                  area: OutputArea) async throws -> String {
         let reservation = try area.reserve(directory: directory, fileName: fileName, attemptID: UUID().uuidString)
         defer { area.release(reservation) } // Releasing a published name only forgets the reservation.
         let staging = try area.createStaging(for: reservation)
         let staged = staging + "/" + fileName
         do {
-            try FileManager.default.copyItem(atPath: url.path(percentEncoded: false), toPath: staged)
+            try writeFrame(url, video: video, to: URL(filePath: staged))
             return try area.publishStaged(staged, stagingDirectory: staging, reservation: reservation, requestedFileName: fileName,
                                           journal: nil).path
         } catch {

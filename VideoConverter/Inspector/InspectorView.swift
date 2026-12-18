@@ -224,6 +224,10 @@ struct InspectorView: View {
                         }
                     }
                 }
+                // Shown only for HDR sources, which can't be converted without it (D41).
+                if settings.selectedVideo(in: asset)?.video.isHDR == true {
+                    ToneMapRow(isOn: binding(\.edits.toneMapHDR, in: settings, undoName: "Tone Map HDR"))
+                }
                 Picker("Codec", selection: Binding(
                     get: { settings.video.encoder },
                     set: { model.workspace.changeVideoEncoder(sourceID, to: $0) }
@@ -575,5 +579,35 @@ struct SavePresetSheet: View {
         save(trimmed)
         name = ""
         dismiss()
+    }
+}
+
+/// The Tone Map HDR to SDR toggle (D41), with a note when the window's screen can't show HDR
+/// (D42): there macOS adapts HDR to the screen, so only a tone-mapped Edited preview is exact.
+private struct ToneMapRow: View {
+    let isOn: Binding<Bool>
+    @State private var screenShowsHDR = ToneMapRow.screenShowsHDR
+
+    var body: some View {
+        Group {
+            Toggle("Tone Map HDR to SDR", isOn: isOn)
+                .help("This video is HDR. Tone mapping turns its brightness and colors into standard dynamic range (BT.709) so it looks right on any screen; on an HDR screen it is less bright than the original.")
+                .accessibilityIdentifier("toneMapHDRToggle")
+            if !screenShowsHDR {
+                Text("This screen can't show HDR, so the Source preview is an approximation. With tone mapping on, the Edited preview shows exactly how the converted video will look.")
+                    .secondaryNote(wraps: true)
+                    .accessibilityIdentifier("sdrScreenNote")
+            }
+        }
+        .onReceive(NotificationCenter.default.publisher(for: NSWindow.didChangeScreenNotification)) { _ in refresh() }
+        .onReceive(NotificationCenter.default.publisher(for: NSApplication.didChangeScreenParametersNotification)) { _ in refresh() }
+    }
+
+    private func refresh() { screenShowsHDR = Self.screenShowsHDR }
+
+    /// Whether the main window's screen can show values brighter than SDR white at all (an
+    /// HDR or XDR display), not whether it does right now.
+    private static var screenShowsHDR: Bool {
+        ((NSApp.mainWindow?.screen ?? NSScreen.main)?.maximumPotentialExtendedDynamicRangeColorComponentValue ?? 1) > 1
     }
 }

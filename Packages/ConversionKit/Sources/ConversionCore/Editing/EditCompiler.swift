@@ -140,6 +140,10 @@ public enum EditCompiler {
         var colorRange: String?
         var requiredFilters: Set<String> = []
         if edits.deinterlace { filters.append(.deinterlace) }
+        if edits.toneMapHDR, video.isHDR {
+            filters.append(.toneMapToSDR(hlg: video.dynamicRange == .hdrHLG))
+            requiredFilters.formUnion(["zscale", "tonemap"])
+        }
         switch edits.rangeConversion {
         case .keep:
             break
