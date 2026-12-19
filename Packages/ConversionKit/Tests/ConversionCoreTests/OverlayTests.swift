@@ -76,6 +76,22 @@ struct OverlayTests {
         #expect(expression.hasSuffix(",0,max(0,main_h-overlay_h))'"))
     }
 
+    /// Keying an image never moves it: like an unkeyed image it may hang off the right and bottom
+    /// edges. A blur's crop must stay inside the picture.
+    @Test func keyedImagesMayHangOffTheEdgeButBlursMayNot() throws {
+        let image = SourceIdentity(path: "/i.png", resolvedPath: "/i.png", device: 1, inode: 2, size: 10, modificationTimeNanoseconds: 1)
+        let keys = [LayerKey(time: time("0.5"), x: 300, y: 10)]
+        let plan = try planned(try plan(try subtitled()) {
+            $0.edits.overlays = [ImageOverlay(source: image, imageWidth: 100, imageHeight: 50, x: 300, y: 10, width: 40, keyframes: keys)]
+            $0.edits.blurs = [BlurRegion(x: 10, y: 10, width: 40, height: 40, keyframes: keys)]
+        })
+        let graph = graph(try arguments(plan))
+        #expect(graph.contains("max(0,main_w-1)") && graph.contains("max(0,main_h-1)"), "\(graph)")
+        #expect(graph.contains("max(0,main_w-overlay_w)") && graph.contains("max(0,main_h-overlay_h)"), "\(graph)")
+        #expect(EditRecipe.Layer.image(0).maxPosition(width: 40, height: 20, frameWidth: 320, frameHeight: 240) == (319, 239))
+        #expect(EditRecipe.Layer.blur(0).maxPosition(width: 40, height: 20, frameWidth: 320, frameHeight: 240) == (280, 220))
+    }
+
     /// av-basic with two text subtitle streams (2: English SRT, 3: Japanese ASS) and one bitmap (4).
     func subtitled(_ name: String = "av-basic") throws -> MediaAsset {
         var media = try asset(name)

@@ -277,8 +277,9 @@ public enum TimelineGraph {
                     var prepare = ["format=rgba", "scale=\(layer.width):\(layer.height)"]
                     if layer.opacity < 1 { prepare.append("colorchannelmixer=aa=" + decimal(opacity: layer.opacity)) }
                     chains.append("[\(timeline.overlayInput(index)):v]" + prepare.joined(separator: ",") + "[ov\(index)]")
-                    let x = position(layer.x, keys: layer.keyframes ?? [], axis: \.x, limit: "main_w-overlay_w")
-                    let y = position(layer.y, keys: layer.keyframes ?? [], axis: \.y, limit: "main_h-overlay_h")
+                    // Keyed images may hang off the right and bottom edges, like unkeyed ones (EditRecipe.Layer.maxPosition).
+                    let x = position(layer.x, keys: layer.keyframes ?? [], axis: \.x, limit: "main_w-1")
+                    let y = position(layer.y, keys: layer.keyframes ?? [], axis: \.y, limit: "main_h-1")
                     let overlay = "overlay=x=\(x):y=\(y):eof_action=repeat" + enable(layer.interval)
                     chains.append(below + "[ov\(index)]" + overlay + "[lay\(index)]")
                     below = "[lay\(index)]"

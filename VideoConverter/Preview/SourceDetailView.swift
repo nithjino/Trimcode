@@ -213,7 +213,7 @@ struct SourceDetailView: View {
             Text("Preparing sample…").foregroundStyle(.secondary)
             Button("Cancel") { preview.closeSample() }
         } else {
-            let reason = model.sampleBlockedReason ?? preview.editedUnavailableReason(model: model)
+            let reason = preview.sampleBlockedReason(model: model) ?? preview.editedUnavailableReason(model: model)
             Button {
                 preview.playSample(model: model)
             } label: {
@@ -304,26 +304,22 @@ struct SourceDetailView: View {
     /// finished drag is one undoable edit, like the inspector's fields.
     private func layerItems(_ edits: EditRecipe, compiled: CompiledEdits) -> [LayerRectOverlay.Item] {
         let time = preview.editedTime
-        let frame = PreviewModel.editedFrameStep(edits: compiled, video: video)
+        func timing(_ layer: EditRecipe.Layer) -> LayerTiming {
+            LayerTiming(model: model, sourceID: sourceID, layer: layer, preview: preview, compiled: compiled, video: video)
+        }
         let images = edits.overlays.enumerated().compactMap { index, overlay -> LayerRectOverlay.Item? in
             guard overlay.interval?.contains(time) != false else { return nil }
-            let position = LayerKey.position(at: time, in: overlay.keyframes, x: overlay.x, y: overlay.y,
-                                             maxX: compiled.width - overlay.width, maxY: compiled.height - overlay.height)
+            let timing = timing(.image(index))
+            let position = timing.position(at: time, keys: overlay.keyframes, x: overlay.x, y: overlay.y,
+                                           width: overlay.width, height: overlay.height)
             return LayerRectOverlay.Item(layer: .image(index), label: "Image \(index + 1)",
                                   rect: CropRect(x: position.x, y: position.y, width: overlay.width, height: overlay.height),
                                   content: .image(opacity: overlay.opacity), minimumSide: 8) { rect, start in
-                var changed = overlay
-                if overlay.keyframes.isEmpty {
-                    changed.x = rect.x
-                    changed.y = rect.y
-                } else if rect.x != start.x || rect.y != start.y {
-                    let key = LayerKey(time: time, x: rect.x, y: rect.y)
-                    guard let keys = LayerKey.setting(key, in: overlay.keyframes, within: frame) else {
-                        preview.layerMessage = "This image already has \(LayerKey.limit) keys. Remove a key before adding another."
-                        return false
-                    }
-                    changed.keyframes = keys
+                guard let moved = timing.dragged(x: overlay.x, y: overlay.y, keys: overlay.keyframes, to: rect, from: start, at: time) else {
+                    return false
                 }
+                var changed = overlay
+                (changed.x, changed.y, changed.keyframes) = moved
                 changed.width = rect.width
                 model.workspace.setEdits(sourceID, undoName: "Image Overlay") {
                     if $0.overlays.indices.contains(index) { $0.overlays[index] = changed }
@@ -333,23 +329,16 @@ struct SourceDetailView: View {
         }
         let blurs = edits.blurs.enumerated().compactMap { index, blur -> LayerRectOverlay.Item? in
             guard blur.interval?.contains(time) != false else { return nil }
-            let position = LayerKey.position(at: time, in: blur.keyframes, x: blur.x, y: blur.y,
-                                             maxX: compiled.width - blur.width, maxY: compiled.height - blur.height)
+            let timing = timing(.blur(index))
+            let position = timing.position(at: time, keys: blur.keyframes, x: blur.x, y: blur.y, width: blur.width, height: blur.height)
             return LayerRectOverlay.Item(layer: .blur(index), label: "Blur \(index + 1)",
                                   rect: CropRect(x: position.x, y: position.y, width: blur.width, height: blur.height),
                                   content: .blur(strength: blur.strength), minimumSide: BlurRegion.minimumSide) { rect, start in
-                var changed = blur
-                if blur.keyframes.isEmpty {
-                    changed.x = rect.x
-                    changed.y = rect.y
-                } else if rect.x != start.x || rect.y != start.y {
-                    let key = LayerKey(time: time, x: rect.x, y: rect.y)
-                    guard let keys = LayerKey.setting(key, in: blur.keyframes, within: frame) else {
-                        preview.layerMessage = "This blur already has \(LayerKey.limit) keys. Remove a key before adding another."
-                        return false
-                    }
-                    changed.keyframes = keys
+                guard let moved = timing.dragged(x: blur.x, y: blur.y, keys: blur.keyframes, to: rect, from: start, at: time) else {
+                    return false
                 }
+                var changed = blur
+                (changed.x, changed.y, changed.keyframes) = moved
                 changed.width = rect.width
                 changed.height = rect.height
                 changed.x = min(changed.x, compiled.width - rect.width)

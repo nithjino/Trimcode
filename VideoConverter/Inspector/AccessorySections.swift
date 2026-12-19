@@ -250,6 +250,28 @@ struct LayerTiming {
         return before >= frame && after >= frame
     }
 
+    /// Where the layer is drawn at `time`, clamped by its edge rule (`EditRecipe.Layer.maxPosition`).
+    func position(at time: MediaTime, keys: [LayerKey], x: Int, y: Int, width: Int, height: Int) -> (x: Int, y: Int) {
+        let limit = layer.maxPosition(width: width, height: height, frameWidth: compiled?.width ?? width, frameHeight: compiled?.height ?? height)
+        return LayerKey.position(at: time, in: keys, x: x, y: y, maxX: limit.x, maxY: limit.y)
+    }
+
+    /// `keys` with the key at `time` set to `x`, `y`; `nil`, with a message, past the key limit.
+    func keys(_ keys: [LayerKey], settingAt time: MediaTime, x: Int, y: Int) -> [LayerKey]? {
+        if let updated = LayerKey.setting(LayerKey(time: time, x: x, y: y), in: keys, within: frame) { return updated }
+        preview?.layerMessage = "This \(name.lowercased()) already has \(LayerKey.limit) keys. Remove a key before adding another."
+        return nil
+    }
+
+    /// A drag on the Edited still from `start` to `rect` at `time`: the fixed position without keys,
+    /// else a key at `time` if the box moved (a resize alone keeps the keys).
+    func dragged(x: Int, y: Int, keys: [LayerKey], to rect: CropRect, from start: CropRect, at time: MediaTime)
+        -> (x: Int, y: Int, keys: [LayerKey])? {
+        if keys.isEmpty { return (rect.x, rect.y, keys) }
+        guard rect.x != start.x || rect.y != start.y else { return (x, y, keys) }
+        return self.keys(keys, settingAt: time, x: rect.x, y: rect.y).map { (x, y, $0) }
+    }
+
     func split() {
         guard let time = livePlayhead, let duration,
               let updated = recipe?.splitting(layer, at: time, duration: duration, frame: frame) else { NSSound.beep(); return }
@@ -518,8 +540,9 @@ struct LayerPositionFields: View {
                     updated.remove(at: index)
                     timing.preview?.layerMessage = nil
                     if updated.isEmpty, let compiled = timing.compiled {
-                        update(min(max(rect.x, 0), max(compiled.width - rect.width, 0)),
-                               min(max(rect.y, 0), max(compiled.height - rect.height, 0)), updated)
+                        let limit = timing.layer.maxPosition(width: rect.width, height: rect.height,
+                                                             frameWidth: compiled.width, frameHeight: compiled.height)
+                        update(min(max(rect.x, 0), max(limit.x, 0)), min(max(rect.y, 0), max(limit.y, 0)), updated)
                     } else {
                         update(rect.x, rect.y, updated)
                     }
@@ -559,9 +582,7 @@ struct LayerPositionFields: View {
     }
 
     private func position(at time: MediaTime) -> (x: Int, y: Int) {
-        LayerKey.position(at: time, in: keys, x: rect.x, y: rect.y,
-                          maxX: (timing.compiled?.width ?? rect.width) - rect.width,
-                          maxY: (timing.compiled?.height ?? rect.height) - rect.height)
+        timing.position(at: time, keys: keys, x: rect.x, y: rect.y, width: rect.width, height: rect.height)
     }
 
     private func setPosition(x: Int? = nil, y: Int? = nil) {
@@ -574,11 +595,7 @@ struct LayerPositionFields: View {
     }
 
     private func setKey(at time: MediaTime, x: Int, y: Int) {
-        guard let updated = LayerKey.setting(LayerKey(time: time, x: x, y: y), in: keys, within: timing.frame) else {
-            timing.preview?.layerMessage = "This layer already has \(LayerKey.limit) keys. Remove a key before adding another."
-            return
-        }
-        update(rect.x, rect.y, updated)
+        if let updated = timing.keys(keys, settingAt: time, x: x, y: y) { update(rect.x, rect.y, updated) }
     }
 }
 

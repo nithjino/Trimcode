@@ -152,6 +152,13 @@ public struct EditRecipe: Sendable, Hashable, Codable {
 }
 
 extension EditRecipe.Layer {
+    /// The largest keyed top-left corner. A blur stays inside the picture, as its crop must; an
+    /// image may hang off the right and bottom edges, as an unkeyed one may. `TimelineGraph`
+    /// writes the same limits (`main_w-overlay_w` for blurs, `main_w-1` for images).
+    public func maxPosition(width: Int, height: Int, frameWidth: Int, frameHeight: Int) -> (x: Int, y: Int) {
+        if case .blur = self { (frameWidth - width, frameHeight - height) } else { (frameWidth - 1, frameHeight - 1) }
+    }
+
     public var following: Self {
         switch self {
         case .blur(let index): .blur(index + 1)

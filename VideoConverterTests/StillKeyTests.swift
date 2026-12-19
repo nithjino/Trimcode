@@ -177,6 +177,14 @@ struct StillKeyTests {
         #expect(before.videoStreamIndex == 0 && after.videoStreamIndex == 1 && before != after)
     }
 
+    /// D43: an HDR sample needs Apple's HEVC encoder, listed by FFmpeg and found usable here.
+    @Test func hdrSamplesNeedAUsableHEVCEncoder() {
+        #expect(PreviewModel.hdrSampleBlockedReason(listed: true, status: .usable) == nil)
+        #expect(PreviewModel.hdrSampleBlockedReason(listed: true, status: nil)?.hasPrefix("Checking") == true)
+        #expect(PreviewModel.hdrSampleBlockedReason(listed: true, status: .unusable(reason: "x"))?.contains("Tone Map") == true)
+        #expect(PreviewModel.hdrSampleBlockedReason(listed: false, status: .usable)?.contains("Tone Map") == true)
+    }
+
     func adjacent(_ arguments: [String], _ first: String, _ second: String) -> Bool {
         zip(arguments, arguments.dropFirst()).contains { $0 == first && $1 == second }
     }

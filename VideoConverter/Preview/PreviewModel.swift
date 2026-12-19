@@ -499,10 +499,32 @@ final class PreviewModel {
 
     // MARK: Samples
 
+    /// Why a sample can't be made for this source now: the app-wide reasons, plus Apple's HEVC
+    /// encoder for an HDR sample (D43), which `PreviewArguments.sampleEncoders` doesn't cover.
+    func sampleBlockedReason(model: AppModel) -> String? {
+        if let reason = model.sampleBlockedReason { return reason }
+        guard let draft = model.workspace.draft(for: sourceID), let asset = model.workspace.source(sourceID)?.asset,
+              Self.samplesHDR(draft.settings, asset: asset) else { return nil }
+        return Self.hdrSampleBlockedReason(listed: model.capabilities?.listsEncoder(EncoderID.hevcVideoToolbox.rawValue) ?? true,
+                                           status: model.hardware[.hevcVideoToolbox])
+    }
+
+    static func samplesHDR(_ settings: ConversionDraft.Settings, asset: MediaAsset) -> Bool {
+        settings.selectedVideo(in: asset)?.video.isHDR == true && !settings.edits.toneMapHDR
+    }
+
+    static func hdrSampleBlockedReason(listed: Bool, status: HardwareStatus?) -> String? {
+        switch listed ? status : .unusable(reason: "") {
+        case .usable?: nil
+        case .unchecked?, nil: "Checking Apple's HEVC encoder, which HDR samples need…"
+        case .unusable?: "HDR samples need Apple's HEVC hardware encoder, which isn't available. Turn on Tone Map HDR to SDR to play a sample."
+        }
+    }
+
     /// Makes a motion sample of the edited timeline from the current edited time.
     func playSample(model: AppModel) {
         sampleTask?.cancel()
-        guard model.sampleBlockedReason == nil, let asset = model.workspace.source(sourceID)?.asset,
+        guard sampleBlockedReason(model: model) == nil, let asset = model.workspace.source(sourceID)?.asset,
               let draft = model.workspace.draft(for: sourceID), let index = draft.settings.videoStreamIndex,
               let edits = model.analysis(for: sourceID)?.compiledEdits,
               let window = PreviewArguments.sampleWindow(startingAt: editedTime, edits: edits) else { return }
@@ -511,7 +533,7 @@ final class PreviewModel {
         let audioIndex = draft.settings.selectedAudio(in: asset)?.index
         let path = asset.source.path
         let revision = draft.revision
-        let hdr = draft.settings.selectedVideo(in: asset)?.video.isHDR == true && !draft.settings.edits.toneMapHDR
+        let hdr = Self.samplesHDR(draft.settings, asset: asset)
         sampleState = .preparing
         sampleTask = Task {
             let result = await model.preview(sourceID, kind: .sample, edits: edits) { output, assets in
