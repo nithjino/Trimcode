@@ -16,6 +16,11 @@ enum FinderActions {
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([URL(filePath: path) as NSURL])
     }
+
+    static func copyText(_ text: String) {
+        NSPasteboard.general.clearContents()
+        NSPasteboard.general.setString(text, forType: .string)
+    }
 }
 
 @MainActor

@@ -123,6 +123,26 @@ public enum OutputVerifier {
         format.hasPrefix("yuvj") ? "yuv" + format.dropFirst(4) : format
     }
 
+    /// From `FFmpegArguments.videoPackets` output: where the pictures end (the latest
+    /// `pts + duration`) and the longest time between two frames in presentation order.
+    /// Lines that do not parse (a cut first line of a tail, `N/A` times) are skipped.
+    public static func packetTiming(_ csv: String) -> (end: MediaTime, longestInterval: MediaTime)? {
+        var starts: [MediaTime] = []
+        var end: MediaTime?
+        for line in csv.split(whereSeparator: \.isNewline) {
+            let fields = line.split(separator: ",", omittingEmptySubsequences: false)
+            guard let pts = MediaTime.parse(fields.first.map(String.init)) else { continue }
+            starts.append(pts)
+            let duration = fields.count > 1 ? MediaTime.parse(String(fields[1])) : nil
+            let frameEnd = duration.flatMap { pts.adding($0) } ?? pts
+            end = max(end ?? frameEnd, frameEnd)
+        }
+        guard let end else { return nil }
+        starts.sort()
+        let longest = zip(starts, starts.dropFirst()).compactMap { $1.subtracting($0) }.max() ?? .zero
+        return (end, longest)
+    }
+
     public static func mismatches(_ expected: ExpectedOutput, actual: MediaAsset) -> [VerificationMismatch] {
         var problems: [VerificationMismatch] = []
         if !actual.container.formatNames.contains(expected.probeFormatName) {

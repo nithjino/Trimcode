@@ -30,7 +30,7 @@ public enum OutputCheck {
                                 runner: ProcessRunner, run: ChildRun? = nil) async throws(CancellationError) -> [String]? {
         let owned = run
         let run = run ?? runner.childRun
-        let output: MediaAsset
+        var output: MediaAsset
         let inspector = MediaInspector(runner: runner)
         do {
             output = try await inspector.inspect(path: path, ffprobePath: ffprobePath, assetID: assetID, run: owned)
@@ -42,7 +42,34 @@ public enum OutputCheck {
         // The caller owns `runner`; keep it alive across the probe explicitly (the -O build's
         // weak-reference diagnostic cannot see that through the inlined launch path).
         withExtendedLifetime(runner) {}
-        let mismatches = OutputVerifier.mismatches(expected, actual: output)
+        var mismatches = OutputVerifier.mismatches(expected, actual: output)
+        // A variable-frame-rate source (a screen recording holds a frame until the screen changes)
+        // has no frame at the end of a trimmed range, and an MP4 with B-frames cannot carry how long
+        // its last frame is held: the output can end up to one frame gap short (owner report
+        // 2026-12-19: 9.35 s planned, 8.79 s header, last frame starts at 8.99 s). Section 5 asks VFR
+        // checks to derive the tolerance from actual timestamps: measure where the pictures end and
+        // allow the file's own longest frame gap. A cut-off file still fails unless its source
+        // really has gaps that long.
+        if expected.video != nil, mismatches.contains(where: { if case .duration = $0 { true } else { false } }) {
+            // shortcut: the tail holds ~200k packets (about an hour at 60 fps); longer files measure gaps near the end only.
+            let request = ProcessRequest(
+                executable: URL(filePath: ffprobePath), arguments: FFmpegArguments.videoPackets(path: path),
+                standardOutputRetention: .tail(4 << 20), standardErrorRetention: .tail(4 << 10)
+            )
+            switch await run(request) {
+            case nil:
+                throw CancellationError()
+            case .success(let result)? where result.succeeded:
+                if let timing = OutputVerifier.packetTiming(String(decoding: result.standardOutput, as: UTF8.self)) {
+                    var widened = expected
+                    widened.durationTolerance = expected.durationTolerance.adding(timing.longestInterval) ?? expected.durationTolerance
+                    output.container.duration = max(output.duration ?? .zero, timing.end)
+                    mismatches = OutputVerifier.mismatches(widened, actual: output)
+                }
+            default:
+                break // Keep the header's duration and its mismatch.
+            }
+        }
         if !mismatches.isEmpty { return mismatches.map(\.description) }
 
         // Decode the beginning and, for longer outputs, the end. Pictures and sound go to the null

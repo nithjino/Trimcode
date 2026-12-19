@@ -235,4 +235,10 @@ public enum FFmpegArguments {
         ["-hide_banner", "-v", "error", "-protocol_whitelist", "file",
          "-show_format", "-show_streams", "-show_chapters", "-of", "json", "file:" + path]
     }
+
+    /// The first video stream's packet times, one `pts,duration` line each (see `OutputVerifier.packetEnd`).
+    public static func videoPackets(path: String) -> [String] {
+        ["-hide_banner", "-v", "error", "-protocol_whitelist", "file", "-select_streams", "v:0",
+         "-show_entries", "packet=pts_time,duration_time", "-of", "csv=p=0", "file:" + path]
+    }
 }

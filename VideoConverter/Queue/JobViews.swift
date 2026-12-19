@@ -275,6 +275,7 @@ struct JobDetailView: View {
             stateSections
         }
         .formStyle(.grouped)
+        .textSelection(.enabled)
     }
 
     @ViewBuilder
@@ -381,6 +382,9 @@ struct JobDetailView: View {
             }
             Section {
                 DisclosureGroup("Details") { DiagnosticsView(diagnostics: failure.diagnostics) }
+                Button("Copy Details") { FinderActions.copyText(failureReport(failure)) }
+                    .help("Copy the problem, its details, and the FFmpeg command for troubleshooting")
+                    .accessibilityIdentifier("copyDetailsButton")
             }
         case .canceled:
             Section("Canceled") {
@@ -439,6 +443,22 @@ struct JobDetailView: View {
                 }
             }
         }
+    }
+
+    /// Everything the failed job's page shows, as plain text.
+    private func failureReport(_ failure: JobFailure) -> String {
+        let d = failure.diagnostics
+        var lines = ["Status: Failed", "Source: \(job.plan.source.path)", "Settings: \(job.plan.summary)"]
+        if let video = job.plan.video { lines.append("Size: \(video.width) × \(video.height)") }
+        lines += ["Attempts: \(job.attempts.count)", "", failure.message, failure.recovery, "",
+                  "Stage: \(d.stage.title)", "Attempt: \(d.attemptID)"]
+        if let status = d.exitStatus { lines.append("Exit: \(status)") }
+        if let version = d.toolVersion { lines.append("FFmpeg: \(version)") }
+        lines += d.mismatches.map { "• \($0)" }
+        if !d.cleanup.isEmpty { lines.append("Cleanup: \(d.cleanup)") }
+        if !d.arguments.isEmpty { lines += ["", d.displayCommand] }
+        if !d.standardErrorTail.isEmpty { lines += ["", d.standardErrorTail] }
+        return lines.joined(separator: "\n")
     }
 
     private func locate() {

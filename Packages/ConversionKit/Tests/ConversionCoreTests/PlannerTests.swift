@@ -343,6 +343,17 @@ struct OutputVerifierTests {
         try planned(try plan(name).0).expected
     }
 
+    @Test func packetTimingFindsTheEndAndLongestGap() throws {
+        // Decode order: the last line is not the last frame (B-frames), and a tail can cut a line.
+        let csv = "0.5,0.0166\n0.010990,0.016667\n8.994323,0.016667\n8.600000,0.394323\nN/A,N/A\n"
+        let timing = try #require(OutputVerifier.packetTiming(csv))
+        #expect(timing.end == MediaTime.parse("9.01099"))
+        #expect(timing.longestInterval == MediaTime.parse("8.1"))
+        #expect(OutputVerifier.packetTiming("2.5,N/A")?.end == MediaTime.parse("2.5"))
+        #expect(OutputVerifier.packetTiming("2.5,N/A")?.longestInterval == .zero)
+        #expect(OutputVerifier.packetTiming("") == nil)
+    }
+
     @Test func matchingOutputPasses() throws {
         #expect(OutputVerifier.mismatches(try expected("av-basic"), actual: try asset("av-basic")).isEmpty)
         #expect(OutputVerifier.mismatches(try expected("video-only"), actual: try asset("video-only")).isEmpty)
