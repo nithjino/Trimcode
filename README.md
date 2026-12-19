@@ -7,17 +7,17 @@ don't have to open a video editor first.
 It's a native Mac app written in SwiftUI. It uses the `ffmpeg` and `ffprobe`
 you already have, and it never bundles, downloads or installs its own copy.
 
-![Trimcode with a trimmed source in the preview and the output settings in the inspector](images/1.jpg)
+![Trimcode with a trimmed source in the preview and the output settings in the inspector](images/1.png)
 
 ## Screenshots
 
 | | |
 |---|---|
-| ![A blur box over a bird on the Edited preview, with its size and strength in the inspector](images/2.jpg) | ![An image overlay in the corner of the Edited preview, shown for part of the video](images/3.jpg) |
+| ![A blur box over a bird on the Edited preview, with its size and strength in the inspector](images/2.png) | ![An image overlay in the corner of the Edited preview, shown for part of the video](images/3.png) |
 | Blur part of the picture, and drag the box into place. | Add an image for the whole video or part of it. |
-| ![An HDR source previewed with Tone Map HDR to SDR turned on](images/4.jpg) | ![File Info for an HDR source while another conversion encodes in the queue](images/5.jpg) |
+| ![An HDR source previewed with Tone Map HDR to SDR turned on](images/4.png) | ![File Info for an HDR source while another conversion encodes in the queue](images/5.png) |
 | Tone map HDR to SDR, shown only for HDR sources. | Inspect a file while another one converts. |
-| ![A completed conversion in History with Open, Reveal in Finder, Copy File and Share buttons](images/6.jpg) | |
+| ![A completed conversion in History with Open, Reveal in Finder, Copy File and Share buttons](images/6.png) | |
 | Open, reveal, copy or share the finished file. | |
 
 Big Buck Bunny © Blender Foundation, [peach.blender.org](https://peach.blender.org), CC BY 3.0.
