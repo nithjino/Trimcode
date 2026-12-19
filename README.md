@@ -7,6 +7,21 @@ don't have to open a video editor first.
 It's a native Mac app written in SwiftUI. It uses the `ffmpeg` and `ffprobe`
 you already have, and it never bundles, downloads or installs its own copy.
 
+![Trimcode with a trimmed source in the preview and the output settings in the inspector](images/1.jpg)
+
+## Screenshots
+
+| | |
+|---|---|
+| ![A blur box over a bird on the Edited preview, with its size and strength in the inspector](images/2.jpg) | ![An image overlay in the corner of the Edited preview, shown for part of the video](images/3.jpg) |
+| Blur part of the picture, and drag the box into place. | Add an image for the whole video or part of it. |
+| ![An HDR source previewed with Tone Map HDR to SDR turned on](images/4.jpg) | ![File Info for an HDR source while another conversion encodes in the queue](images/5.jpg) |
+| Tone map HDR to SDR, shown only for HDR sources. | Inspect a file while another one converts. |
+| ![A completed conversion in History with Open, Reveal in Finder, Copy File and Share buttons](images/6.jpg) | |
+| Open, reveal, copy or share the finished file. | |
+
+Big Buck Bunny © Blender Foundation, [peach.blender.org](https://peach.blender.org), CC BY 3.0.
+
 ## Why use it
 
 - Small edits don't need a second app. Edit and convert in one place.
@@ -35,7 +50,8 @@ Editing:
 
 - Trim one or several ranges, crop, resize, rotate, change speed or reverse
 - Blur regions, captions, image overlays and burned-in subtitles. Drag blurs
-  and images into place on the preview.
+  and images into place on the preview, and add position keys so they
+  follow something that moves.
 - Replace the audio, even out loudness, fade in and out, denoise and
   deinterlace
 - Join several videos into one, or save the current frame as a PNG
