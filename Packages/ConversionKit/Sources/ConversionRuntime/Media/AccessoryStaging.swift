@@ -167,21 +167,29 @@ public enum AccessoryStaging {
 }
 
 extension AccessoryStaging {
-    /// A preview folder whose name follows its content (captions, burn-in source, and the video
-    /// it is read from: embedded subtitle track 2 of two different videos are different files),
-    /// so preview cache keys that include it change when the content does. Only names and creates
-    /// the folder: `PreviewService` alone evicts folders, and it knows which are in use.
+    /// Only inputs that change files staged here affect the folder name.
     public static func previewDirectory(base: URL, timeline: TimelinePlan, captions: [Caption], source: SourceIdentity) -> URL? {
+        struct Content: Encodable {
+            var captions: [String]
+            var subtitle: SubtitleChoice.Source?
+            var subtitleName: String?
+            var attachments: [Int]
+            var video: SourceIdentity?
+        }
+        var names: [String] = []
+        for layer in timeline.overlays {
+            guard case .caption(let index) = layer.content else { continue }
+            guard captions.indices.contains(index),
+                  let name = CaptionRenderer.fileName(captions[index], index: index, width: layer.width, height: layer.height) else { return nil }
+            names.append(name)
+        }
+        let burnIn = timeline.burnIn
+        let video: SourceIdentity? = if case .embedded? = burnIn?.source { source } else { burnIn?.usesAttachedFonts == true ? source : nil }
         let encoder = JSONEncoder()
         encoder.outputFormatting = [.sortedKeys]
-        struct Content: Encodable {
-            var captions: [Caption]
-            var burnIn: BurnInPlan?
-            var layers: [OverlayLayer]
-            var source: SourceIdentity
-        }
-        guard let data = try? encoder.encode(Content(captions: captions, burnIn: timeline.burnIn, layers: timeline.overlays,
-                                                     source: source)) else { return nil }
+        let inputs = Content(captions: names, subtitle: burnIn?.source, subtitleName: burnIn?.stagedName,
+                             attachments: burnIn?.fontAttachments ?? [], video: video)
+        guard let data = try? encoder.encode(inputs) else { return nil }
         let directory = base.appending(path: StableHash.hex(data), directoryHint: .isDirectory)
         try? FileManager.default.createDirectory(at: base, withIntermediateDirectories: true)
         if !FileManager.default.fileExists(atPath: directory.path(percentEncoded: false)) {

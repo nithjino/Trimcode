@@ -183,6 +183,7 @@ struct StillKeyTests {
         #expect(PreviewModel.hdrSampleBlockedReason(listed: true, status: nil)?.hasPrefix("Checking") == true)
         #expect(PreviewModel.hdrSampleBlockedReason(listed: true, status: .unusable(reason: "x"))?.contains("Tone Map") == true)
         #expect(PreviewModel.hdrSampleBlockedReason(listed: false, status: .usable)?.contains("Tone Map") == true)
+        #expect(PreviewModel.hdrSampleBlockedReason(listed: nil, status: nil)?.contains("couldn't verify") == true)
     }
 
     func adjacent(_ arguments: [String], _ first: String, _ second: String) -> Bool {

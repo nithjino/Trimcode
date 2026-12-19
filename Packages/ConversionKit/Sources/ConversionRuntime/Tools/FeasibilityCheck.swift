@@ -36,7 +36,6 @@ public struct FeasibilityReport: Sendable, Codable {
     public var capabilities: CapabilitySummary?
     public var probe: ProbeCheck?
 
-    public var succeeded: Bool { discovery.isReady && (probe?.succeeded ?? false) }
 }
 
 public enum FeasibilityCheck {
@@ -47,11 +46,10 @@ public enum FeasibilityCheck {
         "-show_streams", "-show_format", "-of", "json",
     ]
 
-    public static func run(service: ToolchainService) async -> FeasibilityReport {
-        let snapshot = await service.refresh()
+    public static func run(snapshot: ToolchainSnapshot, runner: ProcessRunner) async -> FeasibilityReport {
         var probe: FeasibilityReport.ProbeCheck?
         if let ffprobe = snapshot.ffprobe {
-            probe = await runProbe(runner: service.runner, ffprobePath: ffprobe.path)
+            probe = await runProbe(runner: runner, ffprobePath: ffprobe.path)
         }
         return FeasibilityReport(
             generatedAt: Date(),

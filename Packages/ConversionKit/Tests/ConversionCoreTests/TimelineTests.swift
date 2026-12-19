@@ -275,6 +275,32 @@ struct TimelineTests {
         #expect(blockingCodes(try planned("av-basic", preset: PresetRegistry.generalMP4, capabilities: caps)).isEmpty)
     }
 
+    @Test func temporalStillsReadOnlyAShortPreroll() throws {
+        let video = try #require(try asset("av-basic").stream(at: 0)?.video)
+        var recipe = EditRecipe()
+        recipe.denoise = .strong
+        recipe.segments = [range("10", "50"), range("0", "5")]
+        recipe.fadeIn = time("0.5")
+        let timeline = try #require(EditCompiler.compile(recipe, video: video, sourceDuration: .seconds(60), alignment: .none).edits)
+        // Edited 30 s is source 40 s: the read starts 2 s earlier, at source 38 s, shifted to 28 s.
+        let still = try #require(PreviewArguments.still(sourcePath: "/in.mp4", videoStreamIndex: 0, edits: timeline, at: .seconds(30), outputPath: "/p.png"))
+        #expect(still.adjacent("-ss", "38.000000") && still.adjacent("-ss", "30.000000"))
+        #expect(still.contains { $0.contains("setpts=PTS+28.000000/TB") })
+        // Edited 41 s is 1 s into the second segment: the preroll stops at the cut.
+        let afterCut = try #require(PreviewArguments.still(sourcePath: "/in.mp4", videoStreamIndex: 0, edits: timeline, at: .seconds(41), outputPath: "/p.png"))
+        #expect(afterCut.adjacent("-t", "5.000000") && afterCut.contains { $0.contains("setpts=PTS+40.000000/TB") })
+
+        // Without a timeline the read starts on the export's 23.976 fps grid: frame 671 at 671671/24000 s.
+        recipe = EditRecipe()
+        recipe.frameRate = .constant(Rational(24000, 1001)!)
+        let plain = try #require(EditCompiler.compile(recipe, video: video, sourceDuration: .seconds(60), alignment: .none).edits)
+        #expect(plain.timeline == nil)
+        let start = MediaTime(value: 671_671, timescale: 24000)!
+        let grid = try #require(PreviewArguments.still(sourcePath: "/in.mp4", videoStreamIndex: 0, edits: plain, at: .seconds(30), outputPath: "/p.png"))
+        #expect(grid.adjacent("-ss", Timecode.ffmpegSeconds(start)))
+        #expect(grid.adjacent("-ss", Timecode.ffmpegSeconds(.seconds(30).subtracting(start)!)))
+    }
+
     @Test func previewsUseTheExportGraphCutOnTheOutputSide() throws {
         let media = try asset("av-basic")
         let video = try #require(media.stream(at: 0)?.video)

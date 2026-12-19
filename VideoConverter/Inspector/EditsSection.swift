@@ -184,18 +184,19 @@ struct SizeControls: View {
             LabeledContent("Dimensions", value: "\(video.width) × \(video.height)")
                 .accessibilityIdentifier("outputDimensionsLabel")
         }
-        LabeledContent("Output Size", value: estimateText)
+        let estimateKey = plan.map(SizeEstimate.Key.init)
+        LabeledContent("Output Size", value: estimateText(estimateKey))
             .accessibilityIdentifier("outputSizeLabel")
             .help("Estimated from short test encodes of this video with these settings")
-            .task(id: model.jobs.hasActiveJob || !model.preferences.estimatesOutputSize ? nil : plan) {
-                if let plan { await model.estimateSize(plan, sourceID: sourceID) }
+            .task(id: model.jobs.hasActiveJob || !model.preferences.estimatesOutputSize ? nil : estimateKey) {
+                if let plan, let estimateKey { await model.estimateSize(plan, key: estimateKey, sourceID: sourceID) }
             }
     }
 
-    private var estimateText: String {
+    private func estimateText(_ key: SizeEstimate.Key?) -> String {
         guard model.preferences.estimatesOutputSize else { return "Enable in Settings" }
-        guard let plan else { return "—" }
-        switch model.sizeEstimates[plan] {
+        guard let key else { return "—" }
+        switch model.sizeEstimate(key, sourceID: sourceID) {
         case .some(.some(let bytes)): return "About " + Format.bytes(bytes)
         case .some(.none): return "Unknown"
         case .none: return model.jobs.hasActiveJob ? "Estimated after conversions finish" : "Estimating…"

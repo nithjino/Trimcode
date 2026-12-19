@@ -119,6 +119,7 @@ final class WorkspaceStore {
         sources.removeAll { $0.id == id }
         drafts.removeValue(forKey: id)
         formatChangeNotes.removeValue(forKey: id)
+        sourceRemoved?(id)
         if selectedItems.remove(.source(id)) != nil, selectedItems.isEmpty { selection = sources.first.map { .source($0.id) } }
     }
 
@@ -190,6 +191,7 @@ final class WorkspaceStore {
 
     /// The activity log (Window › Show Logs); tests leave it unset.
     @ObservationIgnored var logger: LogSink?
+    @ObservationIgnored var sourceRemoved: ((String) -> Void)?
 
     /// The window's undo manager (set by the workspace view). Draft edits register here so
     /// ⌘Z / ⇧⌘Z undo and redo them (specification section 4.4); publication is never undoable.

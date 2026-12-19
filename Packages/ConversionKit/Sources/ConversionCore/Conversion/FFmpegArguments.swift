@@ -7,6 +7,8 @@ public enum FFmpegArguments {
     /// Leading options of every helper FFmpeg run: no banner, no keyboard, no stats, errors only.
     public static let quietHeader = ["-hide_banner", "-nostdin", "-nostats", "-v", "error"]
 
+    static let preserveVideoTimestamps = ["-fps_mode", "passthrough", "-enc_time_base:v", "filter"]
+
     /// A local file input: only the file and pipe protocols, and the explicit `file:` prefix.
     public static func fileInput(_ path: String) -> [String] {
         ["-protocol_whitelist", "file,pipe", "-i", "file:" + path]
@@ -113,7 +115,7 @@ public enum FFmpegArguments {
             // finding), and does the same to variable-frame-rate sources without one: a dashcam
             // clip with a 1/10000 time base and an average of 36 fps lost frames to collisions,
             // FFmpeg only logged it and exited 0, and the final check rejected the file.
-            arguments += ["-fps_mode", "passthrough", "-enc_time_base:v", "filter"]
+            arguments += preserveVideoTimestamps
             if let range = video.colorRange { arguments += ["-color_range", range] }
             guard let videoProfile = ProfileRegistry.videoEncoders[video.encoder],
                   let videoEncoder = videoProfile.arguments(rateControl: video.rateControl, speed: video.speed,

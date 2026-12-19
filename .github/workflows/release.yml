@@ -69,14 +69,7 @@ jobs:
       - name: Verify app bundle
         run: |
           app="$DERIVED_DATA/Build/Products/Release/Trimcode.app"
-          test -d "$app"
-          codesign --verify --deep --strict --verbose=2 "$app"
-          lipo -archs "$app/Contents/MacOS/Trimcode"
-          # FFmpeg must never be bundled or linked.
-          if find "$app" -iname '*ffmpeg*' -o -iname '*ffprobe*' -o -iname 'libav*' | grep -q .; then
-            echo "::error::FFmpeg binaries or libraries found inside the app bundle"
-            exit 1
-          fi
+          ./scripts/verify-release.sh "$app" --bundle-only
           /usr/libexec/PlistBuddy -c 'Print :CFBundleShortVersionString' "$app/Contents/Info.plist"
 
       - name: Package

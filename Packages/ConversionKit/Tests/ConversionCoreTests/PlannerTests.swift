@@ -8,11 +8,7 @@ let testToolchain = ToolchainFingerprint(
 )
 
 func capabilities(encoders: [String] = ["libx264", "aac"], muxers: Set<String> = ["mp4"]) -> CapabilitySet {
-    var entries: [String: CapabilitySet.CodecEntry] = [:]
-    for name in encoders {
-        entries[name] = CapabilitySet.CodecEntry(name: name, mediaType: .video, isExperimental: false, codec: name, description: "")
-    }
-    return CapabilitySet(encoders: entries, muxers: muxers, filters: [])
+    CapabilitySet(encoders: Set(encoders), muxers: muxers, filters: [])
 }
 
 func plan(_ name: String, edit: (inout ConversionDraft.Settings) -> Void = { _ in },
@@ -174,9 +170,44 @@ struct PlannerTests {
         let hdr = try #require(PreviewArguments.sample(sourcePath: "/in", videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2,
                                                        edits: compiled, window: window, outputPath: "/out.mp4", hdr: true))
         #expect(hdr.adjacent("-c:v", "hevc_videotoolbox") && hdr.adjacent("-pix_fmt", "p010le") && hdr.adjacent("-tag:v", "hvc1"))
+        #expect(!PreviewArguments.sampleEncoding(hdr: true, edits: compiled, audioStreamIndex: nil).hasAudio)
+        #expect(hdr.contains("-an"))
         let sdr = try #require(PreviewArguments.sample(sourcePath: "/in", videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2,
                                                        edits: compiled, window: window, outputPath: "/out.mp4"))
         #expect(sdr.adjacent("-c:v", "libx264") && sdr.adjacent("-pix_fmt", "yuv420p"))
+    }
+
+    @Test func estimateIdentityIgnoresOutputMetadataAndFollowsEncoding() throws {
+        let original = try planned(try plan("av-basic").0)
+        let renamed = try planned(try plan("av-basic", edit: {
+            $0.outputDirectory = "/tmp"
+            $0.outputFileName = "different.mp4"
+            $0.title = "New title"
+        }).0)
+        let encoded = try planned(try plan("av-basic", edit: { $0.video.rateControl = .quality(30) }).0)
+        #expect(SizeEstimate.Key(original) == SizeEstimate.Key(renamed))
+        #expect(SizeEstimate.Key(original) != SizeEstimate.Key(encoded))
+    }
+
+    @Test func sampleAudioFollowsMuteAndReplacement() throws {
+        let media = try asset("av-basic")
+        let audio = try #require(media.audioStreams.first)
+        var draft = ConversionDraft.make(for: media)
+        draft.edit {
+            $0.edits.speed = PlaybackSpeed(Rational(2, 1)!)
+            $0.edits.speedAudio = .mute
+        }
+        let muted = try #require(Planner.compileEdits(draft.settings, asset: media)?.edits)
+        #expect(!PreviewArguments.sampleEncoding(hdr: false, edits: muted, audioStreamIndex: audio.index).hasAudio)
+
+        let duration = try #require(media.duration)
+        draft.edit {
+            $0.audio = .none
+            $0.edits.replacementAudio = ReplacementAudio(source: media.source, streamIndex: audio.index, codecName: audio.codecName,
+                                                          channels: audio.audio?.channels, duration: duration, policy: .fitToVideo)
+        }
+        let replaced = try #require(Planner.compileEdits(draft.settings, asset: media)?.edits)
+        #expect(PreviewArguments.sampleEncoding(hdr: true, edits: replaced, audioStreamIndex: nil).hasAudio)
     }
 
     @Test func toneMapIsIgnoredForSDR() throws {

@@ -124,12 +124,13 @@ public actor ConversionQueue {
     }
 
     /// Queued: canceled immediately. Running: the attempt stops and cleans up (publication excepted).
-    public func cancel(_ id: String) {
+    public func cancel(_ id: String, attemptID: String? = nil) {
         if let attempt = running[id] {
+            guard attemptID == nil || attemptID == attempt.attemptID else { return }
             attempt.runnable.cancel()
             return
         }
-        guard let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].isQueued else { return }
+        guard attemptID == nil, let index = jobs.firstIndex(where: { $0.id == id }), jobs[index].isQueued else { return }
         jobs[index].state = .canceled(CancellationReport(stage: .preparing, cleanedUp: true))
         jobs[index].finished = Date()
         commit()
@@ -189,15 +190,13 @@ public actor ConversionQueue {
         pump()
     }
 
-    /// An explicit relink or re-plan by the person: replaces the whole frozen plan of a job
-    /// that is not running, and queues it again when `requeue` is set.
-    public func replace(_ id: String, plan: ConversionPlan, asset: MediaAsset, requeue: Bool) {
+    /// An explicit relink or re-plan replaces the frozen plan and queues it again.
+    public func replace(_ id: String, plan: ConversionPlan, asset: MediaAsset, relinkedSource: URL? = nil) {
         guard running[id] == nil, let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].replace(plan: plan, asset: asset)
-        if requeue {
-            discardHeld(jobs[index])
-            self.requeue(at: index)
-        }
+        if let relinkedSource { jobs[index].sourceBookmark = try? relinkedSource.bookmarkData() }
+        discardHeld(jobs[index])
+        requeue(at: index)
         commit()
         pump()
     }

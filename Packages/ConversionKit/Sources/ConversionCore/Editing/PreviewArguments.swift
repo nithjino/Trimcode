@@ -14,8 +14,17 @@ public enum PreviewArguments {
     /// Sample length (default and accepted range, seconds).
     public static let defaultSampleSeconds: Int64 = 5
     public static let sampleSecondsRange: ClosedRange<Int64> = 2...10
-    /// Encoders a motion sample needs; without them only stills are offered.
-    public static let sampleEncoders = ["libx264", "aac"]
+    /// Earlier footage a still decodes so denoise, deinterlace, and frame-rate filters settle.
+    public static let stillPreroll = MediaTime.seconds(2)
+    public struct SampleEncoding: Sendable {
+        public let video: EncoderID
+        public let hasAudio: Bool
+    }
+
+    public static func sampleEncoding(hdr: Bool, edits: CompiledEdits, audioStreamIndex: Int?) -> SampleEncoding {
+        let hasAudio = edits.timeline.map { $0.audio != .none } ?? (audioStreamIndex != nil)
+        return SampleEncoding(video: hdr ? .hevcVideoToolbox : .libx264, hasAudio: hasAudio)
+    }
 
     /// The source time shown at edited time `t`, if the frame comes from this source.
     public static func sourceTime(forEdited time: MediaTime, edits: CompiledEdits) -> MediaTime? {
@@ -72,13 +81,21 @@ public enum PreviewArguments {
     public static func still(sourcePath: String, videoStreamIndex: Int, edits: CompiledEdits,
                              at time: MediaTime, outputPath: String, assets: AuxiliaryAssets = .none,
                              maximumSide: Int? = maximumStillSide) -> [String]? {
+        guard isWithinOutput(time, edits: edits) else { return nil }
+        // shortcut: temporal filters see only `stillPreroll` of history (and none from before a cut),
+        // so denoise can differ invisibly from the export; decode from the start if frames must match bit for bit.
+        let needsEarlierFrames = edits.filters.contains {
+            switch $0 {
+            case .denoise, .deinterlace, .frameRate: true
+            default: false
+            }
+        }
+        let preroll = needsEarlierFrames ? stillPreroll : .zero
         if let timeline = edits.timeline {
-            // The export's graph, cut at `time` on the output side: exactly the export's frames
-            // (fades, speed, layers included). A forward timeline starts reading at the segment
-            // under `time`, shifted to its output time; reverse, the held last frame, and joined
-            // videos decode the whole output up to `time`.
-            guard isWithinOutput(time, edits: edits) else { return nil }
-            let start = timeline.read(startingAtEdited: time)
+            // The export's graph, cut at `time` on the output side (fades, speed, layers included).
+            // A forward timeline reads from shortly before `time` in its segment, shifted to output
+            // time; reverse, the held last frame, and joined videos decode the whole output.
+            let start = timeline.read(startingAtEdited: time, preroll: preroll)
             guard let (inputs, graph) = timelineInputs(start?.plan ?? timeline, edits: edits, sourcePath: sourcePath,
                                                        videoStreamIndex: videoStreamIndex, includeAudio: false, maximumSide: maximumSide,
                                                        even: false, assets: assets, readOffset: start?.readOffset) else {
@@ -88,15 +105,23 @@ public enum PreviewArguments {
                 + ["-filter_complex", graph.text, "-map", graph.videoLabel, "-map_metadata", "-1", "-ss", Timecode.ffmpegSeconds(time)]
                 + png(outputPath, fast: maximumSide != nil)
         }
-        // Reading is bounded to one second after the requested time.
-        guard let sourceTime = sourceTime(forEdited: time, edits: edits), let limit = sourceTime.adding(.seconds(1)),
-              let window = TimeRange(start: sourceTime, end: limit) else { return nil }
+        // Read from `readStart` (output time restarts there) to one second after `time`.
+        var readStart = max(.zero, time.subtracting(preroll) ?? .zero)
+        if case .frameRate(let rate)? = edits.filters.frameRate,
+           let frame = MediaTime(value: rate.denominator, timescale: rate.numerator) {
+            readStart = readStart.roundedDown(to: frame) ?? .zero // Keeps `fps` on the export's frame grid.
+        }
+        guard let sourceStart = sourceTime(forEdited: readStart, edits: edits),
+              let sourceEnd = sourceTime(forEdited: time, edits: edits)?.adding(.seconds(1)),
+              let window = TimeRange(start: sourceStart, end: sourceEnd),
+              let seek = time.subtracting(readStart) else { return nil }
         var arguments = header
         arguments += FFmpegArguments.input(sourcePath, videoStreamIndex: videoStreamIndex,
                                            clearsDisplayMatrix: edits.clearsDisplayMatrix, window: window)
         arguments += ["-map", "0:\(videoStreamIndex)", "-map_metadata", "-1"]
         let filters = edits.filters + fit(width: edits.width, height: edits.height, maximum: maximumSide, even: false)
         if !filters.isEmpty { arguments += ["-filter:v", VideoFilter.chain(filters)] }
+        if seek != .zero { arguments += ["-ss", Timecode.ffmpegSeconds(seek)] }
         return arguments + png(outputPath, fast: maximumSide != nil)
     }
 
@@ -106,21 +131,23 @@ public enum PreviewArguments {
     public static func sample(sourcePath: String, videoStreamIndex: Int, audioStreamIndex: Int?, audioChannels: Int,
                               edits: CompiledEdits, window: TimeRange, outputPath: String, assets: AuxiliaryAssets = .none,
                               hdr: Bool = false) -> [String]? {
+        let encoding = sampleEncoding(hdr: hdr, edits: edits, audioStreamIndex: audioStreamIndex)
+        let channels = encoding.hasAudio ? audioChannels : nil
         if let timeline = edits.timeline {
             // Same graph as the export (audio included), cut to `window` on the output side, so the
             // sample's origin is `window.start` on the edited timeline.
             guard isWithinOutput(window.start, edits: edits) else { return nil }
             guard let (inputs, graph) = timelineInputs(timeline, edits: edits, sourcePath: sourcePath, videoStreamIndex: videoStreamIndex,
-                                                       includeAudio: true, maximumSide: maximumSampleSide, even: true, assets: assets) else {
+                                                       includeAudio: encoding.hasAudio, maximumSide: maximumSampleSide, even: true, assets: assets) else {
                 return nil
             }
             var arguments = header + inputs
             arguments += ["-filter_complex", graph.text, "-map", graph.videoLabel]
             if let label = graph.audioLabel { arguments += ["-map", label] }
             arguments += ["-map_metadata", "-1", "-map_chapters", "-1",
-                          "-ss", Timecode.ffmpegSeconds(window.start), "-t", Timecode.ffmpegSeconds(window.duration),
-                          "-fps_mode", "passthrough", "-enc_time_base:v", "filter"]
-            return arguments + mp4(audioChannels: graph.audioLabel != nil ? audioChannels : nil, hdr: hdr, outputPath)
+                          "-ss", Timecode.ffmpegSeconds(window.start), "-t", Timecode.ffmpegSeconds(window.duration)]
+            arguments += FFmpegArguments.preserveVideoTimestamps
+            return arguments + mp4(audioChannels: channels, video: encoding.video, outputPath)
         }
         guard let start = sourceTime(forEdited: window.start, edits: edits),
               let end = start.adding(window.duration),
@@ -133,8 +160,8 @@ public enum PreviewArguments {
         arguments += ["-map_metadata", "-1", "-map_chapters", "-1"]
         let filters = edits.filters + fit(width: edits.width, height: edits.height, maximum: maximumSampleSide, even: true)
         if !filters.isEmpty { arguments += ["-filter:v", VideoFilter.chain(filters)] }
-        arguments += ["-fps_mode", "passthrough", "-enc_time_base:v", "filter"] // As the export does.
-        return arguments + mp4(audioChannels: audioStreamIndex != nil ? audioChannels : nil, hdr: hdr, outputPath)
+        arguments += FFmpegArguments.preserveVideoTimestamps
+        return arguments + mp4(audioChannels: channels, video: encoding.video, outputPath)
     }
 
     /// Unedited, upright, square-pixel source frame at source time `time`: the reference
@@ -168,12 +195,13 @@ public enum PreviewArguments {
 
     /// The sample's H.264 video (HDR: Apple's 10-bit HEVC, tagged `hvc1` so AVPlayer plays it), AAC
     /// audio (stereo at most; none when `audioChannels` is `nil`), and fast-start MP4.
-    private static func mp4(audioChannels: Int?, hdr: Bool, _ outputPath: String) -> [String] {
-        var arguments = hdr
-            ? ["-c:v", "hevc_videotoolbox", "-profile:v", "main10", "-pix_fmt", "p010le", "-q:v", "65", "-tag:v", "hvc1"]
-            : ["-c:v", "libx264", "-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+    private static func mp4(audioChannels: Int?, video: EncoderID, _ outputPath: String) -> [String] {
+        var arguments = ["-c:v", video.rawValue]
+        arguments += video == .hevcVideoToolbox
+            ? ["-profile:v", "main10", "-pix_fmt", "p010le", "-q:v", "65", "-tag:v", "hvc1"]
+            : ["-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
         if let audioChannels {
-            arguments += ["-c:a", "aac", "-b:a", "128k", "-ac", String(min(max(audioChannels, 1), 2))]
+            arguments += ["-c:a", EncoderID.aac.rawValue, "-b:a", "128k", "-ac", String(min(max(audioChannels, 1), 2))]
         } else {
             arguments += ["-an"]
         }

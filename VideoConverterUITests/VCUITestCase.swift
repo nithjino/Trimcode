@@ -39,8 +39,13 @@ class VCUITestCase: XCTestCase {
 
     @MainActor func launch(_ arguments: [String] = []) -> XCUIApplication {
         let app = XCUIApplication()
+        // Argument-domain defaults leave the user's collapsed sections alone.
+        let sections = ["Output", "Video", "Audio", "Edits", "Timeline", "Effects", "Fades", "Replacement Audio",
+                        "Subtitles", "Captions", "Image Overlays", "Blur", "Advanced"]
+        let expanded = sections.flatMap { ["-inspectorSectionExpanded.\($0)", "YES"] }
         app.launchArguments = arguments + launchDefaults
             + ["-ApplePersistenceIgnoreState", "YES", "-VCSupportDirectory", supportDirectory.path(percentEncoded: false)]
+            + expanded
         app.launch()
         return app
     }

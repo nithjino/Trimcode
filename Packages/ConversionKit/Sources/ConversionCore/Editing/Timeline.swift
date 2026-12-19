@@ -80,19 +80,22 @@ public struct TimelinePlan: Sendable, Hashable, Codable {
     /// The single segment read that starts at edited `time`, and the concat time it starts at
     /// (pass it to `TimelineGraph.build` as `readOffset`), so a still need not decode the output
     /// before it. `nil` when the frame there needs earlier frames (reverse), lies in the held last
-    /// frame, or lies in a joined video.
-    public func read(startingAtEdited time: MediaTime) -> (plan: TimelinePlan, readOffset: MediaTime)? {
-        guard !reverse, let concat = time.multiplied(by: speed) else { return nil }
+    /// frame, or lies in a joined video. `preroll` starts the read up to that much edited time
+    /// earlier, within the same segment, for filters that need earlier frames.
+    public func read(startingAtEdited time: MediaTime, preroll: MediaTime = .zero) -> (plan: TimelinePlan, readOffset: MediaTime)? {
+        guard !reverse, let concat = time.multiplied(by: speed), let back = preroll.multiplied(by: speed) else { return nil }
         var start = MediaTime.zero
         for segment in segments {
             guard let end = start.adding(segment.duration) else { return nil }
             if concat < end {
-                guard let offset = concat.subtracting(start), let from = segment.start.adding(offset),
+                guard let wanted = concat.subtracting(start)?.subtracting(back) else { return nil }
+                let offset = max(.zero, wanted)
+                guard let from = segment.start.adding(offset), let readStart = start.adding(offset),
                       let read = TimeRange(start: from, end: segment.end) else { return nil }
                 var plan = self
                 plan.segments = [read]
                 plan.joined = []
-                return (plan, concat)
+                return (plan, readStart)
             }
             start = end
         }
@@ -303,17 +306,15 @@ public enum TimelineGraph {
             case .source:
                 if timeline.speed != .one { audio += atempo(timeline.speed) }
                 if timeline.reverse { audio.append("areverse") }
-                audio += loudness(timeline)
-                if timeline.fadeAudio { audio += fades(timeline, audio: true) }
             case .replacement(let replacement):
                 audioInput = "[\(timeline.replacementInput):\(replacement.streamIndex)]"
                 // Fit to Video pads shorter audio with silence; every policy ends exactly at `duration`.
                 if replacement.policy == .fitToVideo { audio.append("apad=whole_dur=\(seconds(timeline.duration))") }
                 audio.append("atrim=duration=\(seconds(timeline.duration))")
-                audio += loudness(timeline)
-                if timeline.fadeAudio { audio += fades(timeline, audio: true) }
             }
             if let audioInput {
+                audio += loudness(timeline)
+                if timeline.fadeAudio { audio += fades(timeline, audio: true) }
                 chains.append(audioInput + (audio.isEmpty ? "anull" : audio.joined(separator: ",")) + "[aout]")
                 audioLabel = "[aout]"
             }

@@ -25,7 +25,6 @@ public struct CompiledEdits: Sendable, Hashable, Codable {
 
     /// Spatial and per-frame filters without the final frame-rate conversion (the timeline
     /// applies fades between them and `fps`).
-    public var spatialFilters: [VideoFilter] { filters.spatial }
     public var frameRateFilter: VideoFilter? { filters.frameRate }
 
     /// The output length export plans and verifies against: unknown for a trim of a source whose

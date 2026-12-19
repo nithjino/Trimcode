@@ -1,6 +1,33 @@
 /// Output file size estimated from short encodes of the real plan (D37). Quality-mode size
 /// depends on the footage, so no formula is trusted: the samples run the export's own arguments.
 public enum SizeEstimate {
+    /// Inputs that change the estimate. Small metadata changes can reuse the sample bytes.
+    public struct Key: Hashable, Sendable {
+        private let source: SourceIdentity
+        private let toolchain: ToolchainFingerprint
+        private let container: ContainerProfile
+        private let video: PlannedVideo?
+        private let audio: PlannedAudio?
+        private let trim: TimeRange?
+        private let timeline: TimelinePlan?
+        private let subtitle: PlannedSubtitle?
+        private let captions: [Caption]
+        private let duration: MediaTime?
+
+        public init(_ plan: ConversionPlan) {
+            source = plan.source
+            toolchain = plan.toolchain
+            container = plan.container
+            video = plan.video
+            audio = plan.audio
+            trim = plan.trim
+            timeline = plan.timeline
+            subtitle = plan.subtitle
+            captions = plan.edits.captions
+            duration = plan.expected.duration
+        }
+    }
+
     public static let sampleSeconds: Int64 = 3
     public static let sampleCount: Int64 = 3
 

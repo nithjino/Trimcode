@@ -98,7 +98,6 @@ enum JobSummary {
 /// Bottom status area: stable location for progress and the queue summary (section 4.4).
 struct ActivityBar: View {
     let model: AppModel
-    @State private var confirmingCancel = false
 
     var body: some View {
         let jobs = model.jobs
@@ -118,7 +117,7 @@ struct ActivityBar: View {
                         Text("· \(jobs.queued.count) waiting").foregroundStyle(.secondary).fixedSize()
                     }
                     Spacer()
-                    Button("Cancel") { requestCancel(job) }
+                    Button("Cancel") { jobs.requestCancellation([job]) }
                         .accessibilityIdentifier("cancelConversionButton")
                     Button("Show Details") { model.workspace.selection = .job(job.id) }
                 } else if jobs.paused, !jobs.queued.isEmpty {
@@ -152,27 +151,22 @@ struct ActivityBar: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("activityBar")
-        .confirmationDialog(cancelTitle, isPresented: $confirmingCancel) {
-            Button("Cancel Conversion", role: .destructive) {
-                if let job = model.jobs.active { model.jobs.cancel(job.id) }
+        .confirmationDialog(cancelTitle, isPresented: Binding(
+            get: { jobs.pendingCancellation != nil },
+            set: { if !$0 { jobs.pendingCancellation = nil } }
+        ), presenting: jobs.pendingCancellation) { targets in
+            Button(targets.count == 1 ? "Cancel Conversion" : "Cancel Conversions", role: .destructive) {
+                jobs.cancelAttempts(targets)
             }
             Button("Keep Converting", role: .cancel) {}
-        } message: {
+        } message: { _ in
             Text("The unfinished file will be removed. Your original video is not affected.")
         }
     }
 
     private var cancelTitle: String {
-        "Cancel converting “\(model.jobs.active?.plan.outputFileName ?? "")”?"
-    }
-
-    /// Confirm only when meaningful encoding work would be lost (specification section 4.3).
-    private func requestCancel(_ job: QueueJob) {
-        if (model.jobs.progress[job.id]?.elapsedSeconds ?? 0) >= 10 {
-            confirmingCancel = true
-        } else {
-            model.jobs.cancel(job.id)
-        }
+        guard let targets = model.jobs.pendingCancellation, let first = targets.first else { return "Cancel Conversion?" }
+        return targets.count == 1 ? "Cancel converting “\(first.name)”?" : "Cancel \(targets.count) conversions?"
     }
 
     @ViewBuilder
@@ -225,7 +219,7 @@ struct JobContextMenu: View {
             Divider()
             Button("Cancel Conversion") { jobs.cancel(job.id) }
         case .running:
-            Button("Cancel Conversion") { jobs.cancel(job.id) }
+            Button("Cancel Conversion") { jobs.requestCancellation([job]) }
         case .completed(let output):
             Button("Open") { FinderActions.open(output.path) }
             Button("Reveal in Finder") { FinderActions.reveal(output.path) }
@@ -312,7 +306,7 @@ struct JobDetailView: View {
                 } else {
                     ProgressView { Text(JobSummary.long(job, status: status, stalled: jobs.stalled[job.id])) }
                 }
-                Button("Cancel Conversion") { jobs.cancel(job.id) }
+                Button("Cancel Conversion") { jobs.requestCancellation([job]) }
             }
         case .completed(let output):
             Section("Result") {

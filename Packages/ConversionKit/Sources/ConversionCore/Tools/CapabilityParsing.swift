@@ -13,36 +13,20 @@ public enum CapabilityParseError: Error, Sendable, Hashable {
 
 public enum CapabilityListParser {
     /// `-encoders` / `-decoders`: ` V....D name   description (codec xyz)`.
-    public static func parseCodecs(_ output: String, header: String) throws -> [String: CapabilitySet.CodecEntry] {
+    public static func parseCodecs(_ output: String, header: String) throws -> Set<String> {
         let rows = try rowLines(output, header: header)
-        var entries: [String: CapabilitySet.CodecEntry] = [:]
+        var names: Set<String> = []
         var unparsed = 0
         for line in rows {
             let fields = splitFields(line, count: 2)
-            guard fields.count >= 2, fields[0].count == 6, let type = fields[0].first else {
+            guard fields.count >= 2, fields[0].count == 6 else {
                 unparsed += 1
                 continue
             }
-            let mediaType: CapabilitySet.CodecEntry.MediaType = switch type {
-            case "V": .video
-            case "A": .audio
-            case "S": .subtitle
-            case "D": .data
-            case "T": .attachment
-            default: .unknown
-            }
-            let description = fields.count > 2 ? fields[2] : ""
-            let flags = Array(fields[0])
-            entries[fields[1]] = CapabilitySet.CodecEntry(
-                name: fields[1],
-                mediaType: mediaType,
-                isExperimental: flags[3] == "X",
-                codec: codecName(in: description) ?? fields[1],
-                description: description
-            )
+            names.insert(fields[1])
         }
-        try validate(listing: header, parsed: entries.count, unparsed: unparsed)
-        return entries
+        try validate(listing: header, parsed: names.count, unparsed: unparsed)
+        return names
     }
 
     /// `-muxers` / `-demuxers`. Flag columns contain spaces (`  E  mp4`), and the column width
@@ -139,14 +123,6 @@ public enum CapabilityListParser {
         let remainder = String(rest).trimmingSpaces()
         if !remainder.isEmpty { fields.append(remainder) }
         return fields
-    }
-
-    static func codecName(in description: String) -> String? {
-        guard let start = description.ranges(of: "(codec ").last else { return nil }
-        let tail = description[start.upperBound...]
-        guard let end = tail.firstIndex(of: ")") else { return nil }
-        let name = String(tail[..<end])
-        return name.isEmpty ? nil : name
     }
 
     static func validate(listing: String, parsed: Int, unparsed: Int) throws {

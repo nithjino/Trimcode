@@ -1,4 +1,5 @@
 import AppKit
+import ConversionRuntime
 import SwiftUI
 import UserNotifications
 import VideoToolbox
@@ -103,6 +104,12 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 struct AppCommands: Commands {
     let model: AppModel
 
+    /// The confirmation shows in the workspace, which may be closed while conversions run.
+    private func requestCancellation(_ jobs: [QueueJob]) {
+        model.jobs.requestCancellation(jobs)
+        if model.jobs.pendingCancellation != nil { model.openWorkspace?() }
+    }
+
     private func editSelection(_ edit: (String) -> Void) {
         if let source = model.workspace.selectedSource, source.asset != nil { edit(source.id) }
     }
@@ -128,9 +135,9 @@ struct AppCommands: Commands {
                 .disabled(!model.canConvert)
             let running = model.jobs.running
             if running.count > 1 {
-                Button("Cancel All Conversions") { running.forEach { model.jobs.cancel($0.id) } }
+                Button("Cancel All Conversions") { requestCancellation(running) }
             } else if let active = running.first {
-                Button("Cancel Conversion") { model.jobs.cancel(active.id) }
+                Button("Cancel Conversion") { requestCancellation([active]) }
             }
             // Pause stops starting the next conversion; it never suspends the running one.
             Button(model.jobs.paused ? "Resume Queue" : "Pause Queue") { model.jobs.setPaused(!model.jobs.paused) }

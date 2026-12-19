@@ -1,4 +1,4 @@
-import ConversionCore
+@testable import ConversionCore
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -252,6 +252,26 @@ struct PreviewServiceTests {
         let again = try #require(AccessoryStaging.previewDirectory(base: base, timeline: burnInTimeline(), captions: [],
                                                                    source: try MediaInspector.identity(of: one)))
         #expect(again == first, "the same content reuses its folder")
+    }
+
+    @Test func previewAssetsFollowCaptionAppearanceAndIgnoreImageMotion() throws {
+        let scratch = try Scratch()
+        let path = try fakeFFmpeg(scratch)
+        let source = try MediaInspector.identity(of: path)
+        let base = scratch.root.appending(path: "assets")
+        var timeline = burnInTimeline()
+        timeline.overlays = [
+            OverlayLayer(content: .caption(index: 0), x: 0, y: 0, width: 320, height: 240, opacity: 1, interval: nil),
+            OverlayLayer(content: .image(source: source), x: 0, y: 0, width: 32, height: 24, opacity: 1, interval: nil),
+        ]
+        var caption = Caption(text: "Hello")
+        let before = try #require(AccessoryStaging.previewDirectory(base: base, timeline: timeline, captions: [caption], source: source))
+        timeline.overlays[1].x = 100
+        timeline.overlays[1].opacity = 0.5
+        caption.interval = TimeRange(start: .zero, end: .seconds(1))
+        #expect(AccessoryStaging.previewDirectory(base: base, timeline: timeline, captions: [caption], source: source) == before)
+        caption.text = "Changed"
+        #expect(AccessoryStaging.previewDirectory(base: base, timeline: timeline, captions: [caption], source: source) != before)
     }
 
     @Test func samplesWaitWhileAConversionRuns() async throws {

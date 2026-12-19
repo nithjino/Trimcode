@@ -275,6 +275,37 @@ struct EditingIntegrationTests: IntegrationSuite {
         #expect(match > 30 && match > neighbor + 3, "sample time 0 = edited 0.4 s")
     }
 
+    @Test(arguments: [VideoFilter.denoise(.strong), .deinterlace, .frameRate(Rational(12, 1)!)])
+    func temporalStillsMatchTheFullFilterGraph(_ filter: VideoFilter) async throws {
+        let scratch = try Scratch()
+        let path = PlanningFixtures.path("av-basic")
+        let source = try await MediaInspector(runner: runner).inspect(path: path, ffprobePath: tools.ffprobePath, assetID: "temporal")
+        let video = try #require(source.videoStreams.first?.video)
+        var recipe = EditRecipe()
+        recipe.fadeIn = time("0.2")
+        switch filter {
+        case .denoise(let level): recipe.denoise = level
+        case .deinterlace: recipe.deinterlace = true
+        case .frameRate(let rate): recipe.frameRate = .constant(rate)
+        default: throw PlanningFixtures.Failure("unexpected test filter")
+        }
+        let edits = try #require(EditCompiler.compile(recipe, video: video, sourceDuration: source.duration, alignment: .none).edits)
+        let timeline = try #require(edits.timeline)
+        let segment = try #require(timeline.segments.first)
+        let graph = TimelineGraph.build(timeline, videoStreamIndex: 0, spatial: edits.filters.spatial,
+                                        frameRate: edits.filters.frameRate, includeAudio: false)
+        let expected = scratch.path("full.png"), actual = scratch.path("still.png")
+        let full = try await ffmpeg(FFmpegArguments.quietHeader +
+            ["-noautorotate", "-t", Timecode.ffmpegSeconds(segment.duration), "-i", "file:" + path,
+             "-filter_complex", graph.text, "-map", graph.videoLabel, "-ss", "1", "-frames:v", "1",
+             "-c:v", "png", "-f", "image2", "-update", "1", "file:" + expected])
+        let still = try #require(PreviewArguments.still(sourcePath: path, videoStreamIndex: 0, edits: edits, at: .seconds(1),
+                                                        outputPath: actual, maximumSide: nil))
+        #expect(full.succeeded)
+        #expect(try await ffmpeg(still).succeeded)
+        #expect(try await psnr(actual, expected) == .infinity)
+    }
+
     @Test func sourceStillsWorkForFilesAVFoundationCannotPlay() async throws {
         // Matroska is not playable by AVPlayer; FFmpeg stills and export still work (section 10).
         let scratch = try Scratch()

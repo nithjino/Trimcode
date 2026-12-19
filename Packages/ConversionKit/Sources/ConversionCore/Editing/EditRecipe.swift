@@ -100,11 +100,6 @@ public struct EditRecipe: Sendable, Hashable, Codable {
         trim != nil || !segments.isEmpty || speed != .normal || reverse || replacementAudio != nil || !joinedClips.isEmpty
     }
 
-    /// The ordered source ranges this recipe reads (one for a trim, none for the whole source).
-    public var ranges: [TimeRange] {
-        segments.isEmpty ? (trim.map { [$0] } ?? []) : segments
-    }
-
     public enum Layer: Sendable, Hashable {
         case blur(Int), image(Int), caption(Int)
     }

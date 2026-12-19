@@ -499,22 +499,39 @@ final class PreviewModel {
 
     // MARK: Samples
 
-    /// Why a sample can't be made for this source now: the app-wide reasons, plus Apple's HEVC
-    /// encoder for an HDR sample (D43), which `PreviewArguments.sampleEncoders` doesn't cover.
     func sampleBlockedReason(model: AppModel) -> String? {
-        if let reason = model.sampleBlockedReason { return reason }
+        if model.jobs.hasActiveJob { return PreviewService.samplesBlockedMessage }
         guard let draft = model.workspace.draft(for: sourceID), let asset = model.workspace.source(sourceID)?.asset,
-              Self.samplesHDR(draft.settings, asset: asset) else { return nil }
-        return Self.hdrSampleBlockedReason(listed: model.capabilities?.listsEncoder(EncoderID.hevcVideoToolbox.rawValue) ?? true,
-                                           status: model.hardware[.hevcVideoToolbox])
+              let edits = model.analysis(for: sourceID)?.compiledEdits else { return nil }
+        let encoding = PreviewArguments.sampleEncoding(hdr: Self.samplesHDR(draft.settings, asset: asset), edits: edits,
+                                                       audioStreamIndex: draft.settings.selectedAudio(in: asset)?.index)
+        let listed = model.capabilities?.listsEncoder(encoding.video.rawValue)
+        if encoding.video == .hevcVideoToolbox {
+            // No list while tools are being checked: that is "checking", not "couldn't verify".
+            let checking = model.toolState.snapshot == nil
+            if let reason = Self.hdrSampleBlockedReason(listed: checking ? true : listed, status: checking ? nil : model.hardware[encoding.video]) {
+                return reason
+            }
+        } else if listed == false {
+            return Self.missingSampleEncoder(encoding.video)
+        }
+        return encoding.hasAudio && model.capabilities?.listsEncoder(EncoderID.aac.rawValue) == false
+            ? Self.missingSampleEncoder(.aac) : nil
+    }
+
+    private static func missingSampleEncoder(_ encoder: EncoderID) -> String {
+        "Motion samples need the \(encoder.rawValue) encoder, which this FFmpeg lacks. Still frames are still available."
     }
 
     static func samplesHDR(_ settings: ConversionDraft.Settings, asset: MediaAsset) -> Bool {
         settings.selectedVideo(in: asset)?.video.isHDR == true && !settings.edits.toneMapHDR
     }
 
-    static func hdrSampleBlockedReason(listed: Bool, status: HardwareStatus?) -> String? {
-        switch listed ? status : .unusable(reason: "") {
+    static func hdrSampleBlockedReason(listed: Bool?, status: HardwareStatus?) -> String? {
+        guard let listed else {
+            return "Trimcode couldn't verify Apple's HEVC encoder. Check FFmpeg in Settings or turn on Tone Map HDR to SDR."
+        }
+        return switch listed ? status : .unusable(reason: "") {
         case .usable?: nil
         case .unchecked?, nil: "Checking Apple's HEVC encoder, which HDR samples need…"
         case .unusable?: "HDR samples need Apple's HEVC hardware encoder, which isn't available. Turn on Tone Map HDR to SDR to play a sample."

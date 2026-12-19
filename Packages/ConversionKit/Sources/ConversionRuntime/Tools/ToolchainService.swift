@@ -27,7 +27,6 @@ public struct ToolchainSnapshot: Sendable, Hashable, Codable {
 ///   caller gets the current configuration's result. Concurrent refreshes of one generation
 ///   share a single discovery and inventory; changing the configuration cancels the old one.
 public actor ToolchainService {
-    public let runner: ProcessRunner
     private let discovery: ToolDiscovery
     private let inventory: CapabilityInventory
     private let store: ToolConfigurationStore?
@@ -46,7 +45,6 @@ public actor ToolchainService {
     ///   (verification launches); changes made through this service are then not persisted.
     public init(runner: ProcessRunner, discovery: ToolDiscovery, store: ToolConfigurationStore?,
                 configurationOverride: ToolConfiguration? = nil, inventoryTimeout: Duration = .seconds(30)) {
-        self.runner = runner
         self.discovery = discovery
         self.inventory = CapabilityInventory(runner: runner, timeout: inventoryTimeout)
         self.store = configurationOverride == nil ? store : nil

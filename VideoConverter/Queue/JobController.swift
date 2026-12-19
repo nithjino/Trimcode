@@ -31,6 +31,13 @@ final class JobController {
     @ObservationIgnored var activeChanged: @MainActor (Bool) -> Void = { _ in }
     /// The activity log (Window › Show Logs); tests leave it unset.
     @ObservationIgnored var logger: LogSink?
+    var pendingCancellation: [CancellationTarget]?
+
+    struct CancellationTarget {
+        let jobID: String
+        let attemptID: String
+        let name: String
+    }
 
     let queue: ConversionQueue
 
@@ -71,18 +78,6 @@ final class JobController {
     /// Most recently finished job, for the activity bar.
     var latest: QueueJob? { history.first }
 
-    /// "2 waiting · 1 converting", or `nil` when there is nothing to report.
-    var summary: String? {
-        var parts: [String] = []
-        let converting = running.count
-        if converting > 0 { parts.append("\(converting) converting") }
-        if !queued.isEmpty { parts.append("\(queued.count) waiting") }
-        let attention = jobs.filter(\.isInterrupted).count
-        if attention > 0 { parts.append("\(attention) to review") }
-        if paused { parts.append("paused") }
-        return parts.isEmpty ? nil : parts.joined(separator: " · ")
-    }
-
     // MARK: Commands
 
     func enqueue(_ job: QueueJob) {
@@ -92,6 +87,26 @@ final class JobController {
     }
 
     func cancel(_ id: String) { Task { await queue.cancel(id) } }
+
+    func requestCancellation(_ jobs: [QueueJob]) {
+        guard pendingCancellation == nil else { return }
+        let targets = jobs.compactMap { job in
+            job.attempts.last.map { CancellationTarget(jobID: job.id, attemptID: $0, name: job.plan.outputFileName) }
+        }
+        guard !targets.isEmpty else { return }
+        if targets.contains(where: { (progress[$0.jobID]?.elapsedSeconds ?? 0) >= 10 }) {
+            pendingCancellation = targets
+        } else {
+            cancelAttempts(targets)
+        }
+    }
+
+    func cancelAttempts(_ targets: [CancellationTarget]) {
+        Task {
+            for target in targets { await queue.cancel(target.jobID, attemptID: target.attemptID) }
+        }
+    }
+
     func remove(_ id: String) { Task { await queue.remove(id) } }
     func retry(_ id: String) { Task { await queue.retry(id) } }
     func setPaused(_ paused: Bool) { Task { await queue.setPaused(paused) } }

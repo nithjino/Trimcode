@@ -19,6 +19,16 @@ struct QueueTests {
         return (queue, source)
     }
 
+    private func startPair(_ queue: ConversionQueue, source: String, in scratch: Scratch) async throws -> (QueueJob, QueueJob) {
+        await queue.start()
+        let a = try QueueFixtures.job(source: source, destination: scratch.directory, name: "a.mp4")
+        let b = try QueueFixtures.job(source: source, destination: scratch.directory, name: "b.mp4")
+        await queue.enqueue(a)
+        await queue.enqueue(b)
+        await eventually { await queue.state(a.id) == .running(.encoding) }
+        return (a, b)
+    }
+
     @Test func runsOneAtATimeInQueueOrderWithReorderAndPause() async throws {
         let scratch = try Scratch()
         let factory = AttemptFactory()
@@ -107,12 +117,7 @@ struct QueueTests {
         let scratch = try Scratch()
         let factory = AttemptFactory()
         let (queue, source) = try setup(scratch, factory: factory)
-        await queue.start()
-        let a = try QueueFixtures.job(source: source, destination: scratch.directory, name: "a.mp4")
-        let b = try QueueFixtures.job(source: source, destination: scratch.directory, name: "b.mp4")
-        await queue.enqueue(a)
-        await queue.enqueue(b)
-        await eventually { await queue.state(a.id) == .running(.encoding) }
+        let (a, b) = try await startPair(queue, source: source, in: scratch)
 
         await queue.cancel(b.id) // Queued: immediate, no attempt.
         if case .canceled? = await queue.state(b.id) {} else { Issue.record("queued job canceled immediately") }
@@ -162,12 +167,7 @@ struct QueueTests {
         let scratch = try Scratch()
         let first = AttemptFactory()
         let (queue, source) = try setup(scratch, factory: first)
-        await queue.start()
-        let a = try QueueFixtures.job(source: source, destination: scratch.directory, name: "a.mp4")
-        let b = try QueueFixtures.job(source: source, destination: scratch.directory, name: "b.mp4")
-        await queue.enqueue(a)
-        await queue.enqueue(b)
-        await eventually { await queue.state(a.id) == .running(.encoding) }
+        let (a, b) = try await startPair(queue, source: source, in: scratch)
 
         // "Relaunch" from the saved state while A is mid-attempt (the first queue is abandoned).
         let second = AttemptFactory()
@@ -195,12 +195,7 @@ struct QueueTests {
         let scratch = try Scratch()
         let factory = AttemptFactory()
         let (queue, source) = try setup(scratch, factory: factory)
-        await queue.start()
-        let a = try QueueFixtures.job(source: source, destination: scratch.directory, name: "a.mp4")
-        let b = try QueueFixtures.job(source: source, destination: scratch.directory, name: "b.mp4")
-        await queue.enqueue(a)
-        await queue.enqueue(b)
-        await eventually { await queue.state(a.id) == .running(.encoding) }
+        let (a, b) = try await startPair(queue, source: source, in: scratch)
 
         await queue.shutdown()
         if case .canceled? = await queue.state(a.id) {} else { Issue.record("A was canceled and saved before shutdown returned") }
@@ -266,12 +261,7 @@ struct QueueTests {
         let scratch = try Scratch()
         let factory = AttemptFactory()
         let (queue, source) = try setup(scratch, factory: factory)
-        await queue.start()
-        let a = try QueueFixtures.job(source: source, destination: scratch.directory, name: "a.mp4")
-        let b = try QueueFixtures.job(source: source, destination: scratch.directory, name: "b.mp4")
-        await queue.enqueue(a)
-        await queue.enqueue(b)
-        await eventually { await queue.state(a.id) == .running(.encoding) }
+        let (a, b) = try await startPair(queue, source: source, in: scratch)
         let support = scratch.root.appending(path: "Support")
         let attempts = support.appending(path: "Attempts").path(percentEncoded: false)
         #expect(try FileManager.default.contentsOfDirectory(atPath: attempts).count == 1)
@@ -440,6 +430,47 @@ struct QueueTests {
     }
 
     // MARK: Relinking
+
+    @Test func staleCancellationLeavesTheNextJobAndRetriedAttemptRunning() async throws {
+        let scratch = try Scratch()
+        let factory = AttemptFactory()
+        let (queue, source) = try setup(scratch, factory: factory)
+        let (a, b) = try await startPair(queue, source: source, in: scratch)
+        let first = factory.attempts[0].attemptID
+        factory.attempts[0].release()
+        await eventually { await queue.state(b.id) == .running(.encoding) }
+        await queue.cancel(a.id, attemptID: first)
+        let second = factory.attempts[1].attemptID
+        await queue.cancel(b.id, attemptID: second)
+        await eventually { if case .canceled? = await queue.state(b.id) { true } else { false } }
+        await queue.retry(b.id)
+        await eventually { await queue.state(b.id) == .running(.encoding) }
+        await queue.cancel(b.id, attemptID: second)
+        factory.attempts[2].release()
+        await eventually { if case .completed? = await queue.state(b.id) { true } else { false } }
+    }
+
+    @Test func manualRelinkPersistsTheReplacementBookmark() async throws {
+        let scratch = try Scratch()
+        let (queue, source) = try setup(scratch, factory: AttemptFactory())
+        await queue.start()
+        await queue.setPaused(true)
+        let original = try QueueFixtures.job(source: source, destination: scratch.directory)
+        await queue.enqueue(original)
+
+        let replacement = URL(filePath: scratch.path("replacement.mp4"))
+        try FileManager.default.copyItem(at: URL(filePath: source), to: replacement)
+        let updated = try QueueFixtures.job(source: replacement.path(percentEncoded: false), destination: scratch.directory)
+        await queue.replace(original.id, plan: updated.plan, asset: updated.asset, relinkedSource: replacement)
+        await queue.replace(original.id, plan: updated.plan, asset: updated.asset)
+
+        let moved = URL(filePath: scratch.path("moved.mp4"))
+        try FileManager.default.moveItem(at: replacement, to: moved)
+        let store = QueueStore(directory: scratch.root.appending(path: "Support"))
+        let saved = try #require(store.load().jobs.first)
+        let relocated = try #require(ConversionQueue.relocated(saved))
+        #expect(relocated.plan.source.fileName == "moved.mp4")
+    }
 
     @Test func movedSourceIsFoundThroughItsBookmarkButAChangedOneIsNot() throws {
         let scratch = try Scratch()

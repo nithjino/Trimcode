@@ -52,6 +52,10 @@ public actor PreviewService {
             self.timeline = timeline
             self.captions = captions
         }
+
+        var needsStaging: Bool {
+            timeline.burnIn != nil || timeline.overlays.contains { if case .caption = $0.content { true } else { false } }
+        }
     }
 
     public struct Request: Sendable {
@@ -180,18 +184,23 @@ public actor PreviewService {
 
     /// One generation: prepare accessories, then reuse a cached result or run FFmpeg.
     private func produce(_ request: Request) async throws -> URL {
+        defer { assetFolderInUse = nil }
         var assets = AuxiliaryAssets.none
         if let accessories = request.accessories {
-            guard let folder = assetFolder(for: accessories, source: request.source) else {
-                throw PreviewError.failed("The preview's captions could not be prepared.")
+            if case .changed(let message)? = AccessoryStaging.changedInput(accessories.timeline, subtitle: nil) {
+                throw PreviewError.failed(message)
             }
-            let name = folder.lastPathComponent
-            assetFolderInUse = name
-            recentAssetFolder = name
-            defer { if assetFolderInUse == name { assetFolderInUse = nil } }
-            assets = try await prepare(accessories, in: folder, request: request)
-            try Task.checkCancellation()
+            if accessories.needsStaging {
+                guard let folder = AccessoryStaging.previewDirectory(base: assetsDirectory, timeline: accessories.timeline,
+                                                                     captions: accessories.captions, source: request.source) else {
+                    throw PreviewError.failed("The preview's captions could not be prepared.")
+                }
+                assetFolderInUse = folder.lastPathComponent
+                recentAssetFolder = assetFolderInUse
+                assets = try await prepare(accessories, in: folder, request: request)
+            }
         }
+        try Task.checkCancellation()
         guard let keyArguments = request.arguments("<output>", assets) else { throw PreviewError.invalidRequest }
         let final = finalURL(request, keyArguments: keyArguments, assets: assets)
         if FileManager.default.fileExists(atPath: final.path(percentEncoded: false)) {
@@ -234,15 +243,11 @@ public actor PreviewService {
     private func prepare(_ accessories: Accessories, in folder: URL, request: Request) async throws -> AuxiliaryAssets {
         let name = folder.lastPathComponent
         if let cached = preparedFolders[name], cached.files.allSatisfy({ FileManager.default.fileExists(atPath: $0) }) {
-            if case .changed(let message)? = AccessoryStaging.changedInput(accessories.timeline, subtitle: nil) {
-                preparedFolders[name] = nil
-                throw PreviewError.failed(message)
-            }
             return cached.assets
         }
         switch await AccessoryStaging.prepare(accessories.timeline, captions: accessories.captions, sourcePath: request.source.path,
                                               subtitle: nil, into: folder.path(percentEncoded: false), ffmpegPath: request.ffmpegPath,
-                                              runner: runner, run: runner.childRun) {
+                                              runner: runner) {
         case .success(let prepared):
             if preparedFolders.count >= Self.assetFolderLimit { preparedFolders = preparedFolders.filter { $0.key == recentAssetFolder } }
             preparedFolders[name] = prepared
@@ -254,13 +259,6 @@ public actor PreviewService {
             try Task.checkCancellation()
             throw PreviewError.canceled
         }
-    }
-
-    /// The content-named asset folder for this request. Called only inside a generation, so no
-    /// other preparation or FFmpeg run is using any folder while older ones are evicted.
-    private func assetFolder(for accessories: Accessories, source: SourceIdentity) -> URL? {
-        AccessoryStaging.previewDirectory(base: assetsDirectory, timeline: accessories.timeline, captions: accessories.captions,
-                                          source: source)
     }
 
     /// Bytes currently used by finished previews and prepared accessory folders.

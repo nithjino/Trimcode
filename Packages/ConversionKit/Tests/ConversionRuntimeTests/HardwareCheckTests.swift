@@ -12,9 +12,7 @@ struct HardwareCheckTests {
     let toolchain = QueueFixtures.toolchain
 
     func listing(_ encoders: [String]) -> CapabilitySet {
-        CapabilitySet(encoders: Dictionary(uniqueKeysWithValues: encoders.map {
-            ($0, CapabilitySet.CodecEntry(name: $0, mediaType: .video, isExperimental: false, codec: "h264", description: ""))
-        }), muxers: ["mp4"], filters: [])
+        CapabilitySet(encoders: Set(encoders), muxers: ["mp4"], filters: [])
     }
 
     @Test func listedButUnusableHardwareIsActionable() async throws {

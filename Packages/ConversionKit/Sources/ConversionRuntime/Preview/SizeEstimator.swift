@@ -15,12 +15,18 @@ public enum SizeEstimator {
         guard (try? FileManager.default.createDirectory(at: folder, withIntermediateDirectories: true,
                                                         attributes: [.posixPermissions: 0o700])) != nil else { return nil }
         defer { try? FileManager.default.removeItem(at: folder) }
+        guard case .success(let prepared) = await AccessoryStaging.prepare(
+            plan, into: folder.path(percentEncoded: false), ffmpegPath: ffmpegPath, runner: runner
+        ) else { return nil }
+        let assets = prepared.assets
         var bytes: Int64 = 0
         for (index, window) in windows.enumerated() {
             let path = folder.appending(path: "sample-\(index)").path(percentEncoded: false)
-            guard let arguments = FFmpegArguments.encode(plan, inputPath: plan.source.path, outputPath: path, sample: window),
+            guard !Task.isCancelled,
+                  let arguments = FFmpegArguments.encode(plan, inputPath: plan.source.path, outputPath: path, assets: assets, sample: window),
                   let result = try? await runner.run(ProcessRequest(
-                      executable: URL(filePath: ffmpegPath), arguments: arguments, timeout: .seconds(120),
+                      executable: URL(filePath: ffmpegPath), arguments: arguments,
+                      workingDirectory: assets.workingDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) }, timeout: .seconds(120),
                       standardOutputRetention: .discard, standardErrorRetention: .tail(4 << 10), lowPriority: true)),
                   result.succeeded, !Task.isCancelled, let written = FileStatus(path: path) else { return nil }
             bytes += written.size

@@ -311,7 +311,9 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
         let choice = SubtitleChoice(source: .external(source: file.source, streamIndex: 0, codecName: "subrip"), mode: .burnIn)
 
         // Unedited: shown exactly during the cue.
-        let (_, plain) = try await export(source, in: scratch, name: "plain") { $0.edits.subtitles = choice }
+        let (plainPlan, plain) = try await export(source, in: scratch, name: "plain") { $0.edits.subtitles = choice }
+        let estimate = await SizeEstimator.estimate(plainPlan, sourceDuration: source.duration, ffmpegPath: tools.ffmpegPath, runner: runner)
+        #expect((estimate ?? 0) > 0, "burned-in subtitle samples use the staged file")
         #expect(try await burnedText(plain, at: "2.75", scratch: scratch) > 50, "cue drawn at 2.75 s")
         let before = try await burnedText(plain, at: "1.5", scratch: scratch)
         let after = try await burnedText(plain, at: "3.5", scratch: scratch)
@@ -395,6 +397,8 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
         #expect(center == (0, 0, 0), "transparent away from the text")
 
         let (plan, path) = try await export(source, in: scratch, name: "caption") { $0.edits.captions = [caption] }
+        let estimate = await SizeEstimator.estimate(plan, sourceDuration: source.duration, ffmpegPath: tools.ffmpegPath, runner: runner)
+        #expect((estimate ?? 0) > 0, "caption samples render the caption into their own temporary folder")
         // Text in the bottom area, nothing at the top.
         let frame = scratch.path("caption-frame.png")
         try await make(frame, ["-ss", "1", "-i", "file:" + path, "-frames:v", "1", "-c:v", "png", "-pix_fmt", "rgb24", "-update", "1"])

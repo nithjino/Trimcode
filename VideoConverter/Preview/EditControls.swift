@@ -179,6 +179,22 @@ extension MediaTime {
     }
 }
 
+@MainActor
+private func resizeHandle(_ handle: CropEditing.Handle, in rect: ViewRect) -> some View {
+    let point: CGPoint = switch handle {
+    case .topLeft: CGPoint(x: rect.x, y: rect.y)
+    case .topRight: CGPoint(x: rect.x + rect.width, y: rect.y)
+    case .bottomLeft: CGPoint(x: rect.x, y: rect.y + rect.height)
+    case .bottomRight, .body: CGPoint(x: rect.x + rect.width, y: rect.y + rect.height)
+    }
+    return Circle()
+        .fill(.white)
+        .overlay(Circle().strokeBorder(.black.opacity(0.4)))
+        .frame(width: 12, height: 12)
+        .contentShape(Rectangle().inset(by: -6))
+        .offset(x: point.x - 6, y: point.y - 6)
+}
+
 /// Draggable crop rectangle over the upright source picture. Coordinates are translated
 /// through the displayed content rect, so letterbox and pillarbox bars never shift the crop
 /// (section 6.2). The inspector's Crop fields are the keyboard and VoiceOver alternative.
@@ -217,26 +233,11 @@ struct CropOverlay: View {
                     .accessibilityHint("Use the Crop fields in the inspector to change it precisely.")
 
                 ForEach(CropEditing.Handle.allCases.filter { $0 != .body }, id: \.self) { handle in
-                    let point = corner(handle, of: rect)
-                    Circle()
-                        .fill(.white)
-                        .overlay(Circle().strokeBorder(.black.opacity(0.4)))
-                        .frame(width: 12, height: 12)
-                        .contentShape(Rectangle().inset(by: -6))
-                        .offset(x: point.x - 6, y: point.y - 6)
+                    resizeHandle(handle, in: rect)
                         .gesture(drag(handle, scale: scale))
                         .accessibilityHidden(true)
                 }
             }
-        }
-    }
-
-    private func corner(_ handle: CropEditing.Handle, of rect: ViewRect) -> CGPoint {
-        switch handle {
-        case .topLeft: CGPoint(x: rect.x, y: rect.y)
-        case .topRight: CGPoint(x: rect.x + rect.width, y: rect.y)
-        case .bottomLeft: CGPoint(x: rect.x, y: rect.y + rect.height)
-        case .bottomRight, .body: CGPoint(x: rect.x + rect.width, y: rect.y + rect.height)
         }
     }
 
@@ -320,13 +321,7 @@ struct LayerRectOverlay: View {
                         .accessibilityAddTraits(selected == item.layer ? .isSelected : [])
                         .accessibilityIdentifier("previewLayer-\(item.label)")
                     ForEach(handles(item), id: \.self) { handle in
-                        let point = corner(handle, of: rect)
-                        Circle()
-                            .fill(.white)
-                            .overlay(Circle().strokeBorder(.black.opacity(0.4)))
-                            .frame(width: 12, height: 12)
-                            .contentShape(Rectangle().inset(by: -6))
-                            .offset(x: point.x - 6, y: point.y - 6)
+                        resizeHandle(handle, in: rect)
                             .gesture(dragGesture(item, handle: handle, scale: scale))
                             .accessibilityHidden(true)
                     }
@@ -375,15 +370,6 @@ struct LayerRectOverlay: View {
 
     private func handles(_ item: Item) -> [CropEditing.Handle] {
         item.keepsAspect ? [.bottomRight] : [.topLeft, .topRight, .bottomLeft, .bottomRight]
-    }
-
-    private func corner(_ handle: CropEditing.Handle, of rect: ViewRect) -> CGPoint {
-        switch handle {
-        case .topLeft: CGPoint(x: rect.x, y: rect.y)
-        case .topRight: CGPoint(x: rect.x + rect.width, y: rect.y)
-        case .bottomLeft: CGPoint(x: rect.x, y: rect.y + rect.height)
-        case .bottomRight, .body: CGPoint(x: rect.x + rect.width, y: rect.y + rect.height)
-        }
     }
 
     private func dragGesture(_ item: Item, handle: CropEditing.Handle, scale: (x: Double, y: Double)) -> some Gesture {

@@ -97,6 +97,10 @@ final class AppModel {
         jobs.notifiesInBackground = { [preferences] in preferences.notifiesInBackground }
         // Export priority (section 10), enforced by the preview service itself.
         jobs.activeChanged = { [previews] running in Task { await previews.setSamplesAllowed(!running) } }
+        workspace.sourceRemoved = { [weak self] id in
+            self?.analyses[id] = nil
+            self?.sizeEstimates[id] = nil
+        }
         if let note = presets.note { jobs.addNote(note) }
         applyPreferences()
     }
@@ -182,26 +186,27 @@ final class AppModel {
 
     /// "Check Again": full rediscovery, capability refresh when identity changed, and a bounded probe.
     func checkTools() async {
-        await check { await hardwareCheck.forget() } // Check Again tests hardware again too.
+        await check {
+            await hardwareCheck.forget()
+            return await toolchain.refresh()
+        }
     }
 
     func select(_ selection: ToolSelection?) async {
         await check { await toolchain.setExplicitSelection(selection) }
     }
 
-    /// Shows "checking", makes `change`, then runs the feasibility check and applies its report.
-    private func check(after change: () async -> Void) async {
+    private func check(_ resolve: () async -> ToolchainSnapshot) async {
         toolState = .checking
-        await change()
-        await apply(await FeasibilityCheck.run(service: toolchain))
-    }
-
-    private func apply(_ report: FeasibilityReport) async {
-        // The service's current snapshot, never one an obsolete check finished with (R12).
-        guard let snapshot = await toolchain.snapshot else { return }
-        if report.discovery.fingerprint == snapshot.fingerprint { feasibility = report }
-        explicitSelection = await toolchain.configuration.explicitSelection
-        configurationIssue = await toolchain.configurationIssue
+        let snapshot = await resolve()
+        let report = await FeasibilityCheck.run(snapshot: snapshot, runner: runner)
+        let selection = await toolchain.configuration.explicitSelection
+        let issue = await toolchain.configurationIssue
+        // Same tools, not the same snapshot: a job's or new file's revalidation may refresh it meanwhile.
+        guard await toolchain.snapshot?.fingerprint == snapshot.fingerprint else { return }
+        feasibility = report
+        explicitSelection = selection
+        configurationIssue = issue
         toolState = snapshot.isReady ? .ready(snapshot) : .unavailable(snapshot)
         let tools = [("FFmpeg", snapshot.ffmpeg?.path), ("FFprobe", snapshot.ffprobe?.path)]
             .map { name, path in "\(name): \(path ?? "not found")" }.joined(separator: "\n")
@@ -282,30 +287,26 @@ final class AppModel {
 
     // MARK: Size estimate (D37)
 
-    /// Estimated output bytes by display plan; `.some(nil)` when the plan couldn't be sampled.
-    private(set) var sizeEstimates: [ConversionPlan: Int64?] = [:]
+    private var sizeEstimates: [String: (key: SizeEstimate.Key, bytes: Int64?)] = [:]
+
+    /// `.some(nil)` when sampling finished without an estimate.
+    func sizeEstimate(_ key: SizeEstimate.Key, sourceID: String) -> Int64?? {
+        guard let cached = sizeEstimates[sourceID], cached.key == key else { return nil }
+        return .some(cached.bytes)
+    }
 
     /// Samples `plan` once settings stop changing; cancelled by the view when they change again.
     /// Waits while a conversion runs: it has the CPU first (section 10).
-    func estimateSize(_ plan: ConversionPlan, sourceID: String) async {
-        guard preferences.estimatesOutputSize, sizeEstimates[plan] == nil, !jobs.hasActiveJob, let ffmpeg = toolState.snapshot?.ffmpeg else { return }
+    func estimateSize(_ plan: ConversionPlan, key: SizeEstimate.Key, sourceID: String) async {
+        guard preferences.estimatesOutputSize, sizeEstimate(key, sourceID: sourceID) == nil,
+              !jobs.hasActiveJob, let ffmpeg = toolState.snapshot?.ffmpeg else { return }
         guard (try? await Task.sleep(for: .milliseconds(700))) != nil else { return }
         let estimate = await SizeEstimator.estimate(plan, sourceDuration: workspace.source(sourceID)?.asset?.duration,
                                                     ffmpegPath: ffmpeg.path, runner: runner)
-        if !Task.isCancelled { sizeEstimates[plan] = .some(estimate) }
+        if !Task.isCancelled, workspace.draft(for: sourceID) != nil { sizeEstimates[sourceID] = (key, estimate) }
     }
 
     // MARK: Preview (M5)
-
-    /// Why motion samples can't be made right now, or `nil`. Stills need only FFmpeg.
-    var sampleBlockedReason: String? {
-        if jobs.hasActiveJob { return PreviewService.samplesBlockedMessage }
-        if let capabilities,
-           let missing = PreviewArguments.sampleEncoders.first(where: { !capabilities.listsEncoder($0) }) {
-            return "Motion samples need the \(missing) encoder, which this FFmpeg lacks. Still frames are still available."
-        }
-        return nil
-    }
 
     /// Generates (or reuses) a preview file for a source. The preview service owns the whole
     /// request, accessory preparation included (code review R04). Stale results are the
@@ -389,9 +390,7 @@ final class AppModel {
             jobs.setMessage("“\(url.lastPathComponent)” is not the same video that was queued (its tracks or length differ). Add it as a new video to convert it.", for: jobID)
             return
         }
-        var updated = job
-        updated.sourceBookmark = try? url.bookmarkData()
-        replan(updated, asset: inspected)
+        replan(job, asset: inspected, relinkedSource: url)
     }
 
     /// Plans a job again from its saved settings for the current tools (after FFmpeg changed).
@@ -400,10 +399,10 @@ final class AppModel {
         replan(job, asset: job.asset)
     }
 
-    private func replan(_ job: QueueJob, asset: MediaAsset) {
+    private func replan(_ job: QueueJob, asset: MediaAsset, relinkedSource: URL? = nil) {
         guard let plan = plan(job.settings, asset: asset, for: job.id, otherwise: "This conversion can't be planned again.") else { return }
         jobs.setMessage(nil, for: job.id)
-        Task { await jobs.queue.replace(job.id, plan: plan, asset: asset, requeue: true) }
+        Task { await jobs.queue.replace(job.id, plan: plan, asset: asset, relinkedSource: relinkedSource) }
     }
 
     /// A new frozen plan for a job's settings, or `nil` with the first blocking reason shown on the job.
@@ -479,7 +478,7 @@ final class AppModel {
             return
         }
         jobs.setMessage(nil, for: jobID)
-        Task { await jobs.queue.replace(jobID, plan: plan, asset: job.asset, requeue: true) }
+        Task { await jobs.queue.replace(jobID, plan: plan, asset: job.asset) }
     }
 
     /// "Save Larger File": publishes the held result under the usual no-replace rules.

@@ -52,7 +52,10 @@ struct ExternalToolIntegrationTests {
 
     @Test func boundedLavfiProbeReturnsJSONStreams() async throws {
         let selection = try #require(ExternalTools.selection)
-        let report = await FeasibilityCheck.run(service: await service(explicit: selection))
+        let service = await service(explicit: selection)
+        let snapshot = await service.validatedSnapshot()
+        let report = await FeasibilityCheck.run(snapshot: snapshot, runner: runner)
+        #expect(await service.discoveries == 1)
         let probe = try #require(report.probe)
         #expect(probe.succeeded, "probe: \(probe)")
         #expect(probe.streamCodecs.count == 1)

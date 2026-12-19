@@ -22,6 +22,8 @@ scripts/*
 !scripts/build.sh
 !scripts/test-unit.sh
 !scripts/write-build-credits.sh
+!scripts/verify-release.sh
+!scripts/check-feasibility.sh
 !scripts/lib/
 scripts/lib/*
 !scripts/lib/env.sh

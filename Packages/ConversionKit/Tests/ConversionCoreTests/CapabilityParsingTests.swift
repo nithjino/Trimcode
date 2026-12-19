@@ -13,20 +13,14 @@ func fixture(_ directory: String, _ name: String) throws -> String {
 struct CapabilityParsingTests {
     @Test func ffmpeg9Encoders() throws {
         let encoders = try CapabilityListParser.parseCodecs(fixture("ffmpeg-9.0.2", "encoders"), header: "Encoders:")
-        let x264 = try #require(encoders["libx264"])
-        #expect(x264.mediaType == .video && x264.codec == "h264" && !x264.isExperimental)
-        #expect(encoders["aac"]?.mediaType == .audio)
-        #expect(encoders["libopus"]?.codec == "opus")
-        #expect(encoders["h264_videotoolbox"] != nil)
-        #expect(encoders["mov_text"]?.mediaType == .subtitle)
-        #expect(encoders["libvorbis"] == nil, "this build has no libvorbis")
+        #expect(encoders.isSuperset(of: ["libx264", "aac", "libopus", "h264_videotoolbox", "mov_text"]))
+        #expect(!encoders.contains("libvorbis"), "this build has no libvorbis")
         #expect(encoders.count > 150)
     }
 
     @Test func ffmpeg9Decoders() throws {
         let decoders = try CapabilityListParser.parseCodecs(fixture("ffmpeg-9.0.2", "decoders"), header: "Decoders:")
-        #expect(decoders["h264"]?.mediaType == .video)
-        #expect(decoders["hevc"] != nil && decoders["vp9"] != nil && decoders["opus"] != nil)
+        #expect(decoders.isSuperset(of: ["h264", "hevc", "vp9", "opus"]))
     }
 
     @Test func ffmpeg9Formats() throws {
@@ -53,7 +47,7 @@ struct CapabilityParsingTests {
         let filters = try CapabilityListParser.parseFilters(fixture("legacy-layout", "filters"))
         #expect(filters == ["abench", "acompressor", "scale", "subtitles"])
         let encoders = try CapabilityListParser.parseCodecs(fixture("legacy-layout", "encoders"), header: "Encoders:")
-        #expect(encoders["libvorbis"]?.codec == "vorbis")
+        #expect(encoders.contains("libvorbis"))
     }
 
     @Test func unparseableOutputIsAnErrorNotAnEmptyInventory() {
