@@ -24,6 +24,9 @@ public enum OutputNaming {
         "\(stem(of: sourceFileName))-converted.\(fileExtension)"
     }
 
+    /// Transcribed subtitles next to the converted video: `clip.srt` (D56).
+    public static func subtitleFileName(sourceFileName: String) -> String { "\(stem(of: sourceFileName)).srt" }
+
     /// A saved frame's name: `clip-frame-1-05.250.png` for 1:05.250 (D33).
     public static func frameFileName(sourceFileName: String, time: MediaTime) -> String {
         "\(stem(of: sourceFileName))-frame-\(Timecode.format(time).replacing(":", with: "-")).png"
@@ -93,6 +96,7 @@ public enum VerificationMismatch: Sendable, Hashable, CustomStringConvertible {
     case unexpectedStreams([Int])
     case duration(expected: MediaTime, actual: MediaTime?, tolerance: MediaTime)
     case colorRange(expected: String, actual: String?)
+    case hdr(expected: String, actual: String?)
     case subtitle(expected: String, actual: [String])
 
     public var description: String {
@@ -103,6 +107,7 @@ public enum VerificationMismatch: Sendable, Hashable, CustomStringConvertible {
         case .videoSize(let expected, let actual): "video size \(actual) is not \(expected)"
         case .pixelFormat(let expected, let actual): "pixel format \(actual ?? "unknown") is not \(expected)"
         case .colorRange(let expected, let actual): "color range \(actual ?? "unknown") is not \(expected)"
+        case .hdr(let expected, let actual): "HDR format \(actual ?? "none") is not \(expected)"
         case .subtitle(let expected, let actual): "subtitle tracks \(actual) instead of one \(expected) track"
         case .orientation(let description): "output is not upright: \(description)"
         case .audioPresence(let expected, let actual): expected ? "audio missing (\(actual) audio streams)" : "unexpected audio (\(actual) streams)"
@@ -175,6 +180,14 @@ public enum OutputVerifier {
                 }
                 if let range = expectedVideo.colorRange, video.colorRange != range {
                     problems.append(.colorRange(expected: range, actual: video.colorRange))
+                }
+                if let hdr = expectedVideo.hdr {
+                    if let transfer = hdr.transfer, video.colorTransfer != transfer {
+                        problems.append(.hdr(expected: transfer, actual: video.colorTransfer))
+                    }
+                    if expectedVideo.copiedGeometry != nil, let profile = hdr.dolbyVisionProfile, video.dolbyVision?.profile != profile {
+                        problems.append(.hdr(expected: "Dolby Vision profile \(profile)", actual: video.hdrName))
+                    }
                 }
             } else {
                 problems.append(.videoSize(expected: "\(expectedVideo.width)×\(expectedVideo.height)", actual: "unreadable"))

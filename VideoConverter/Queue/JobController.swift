@@ -80,10 +80,13 @@ final class JobController {
 
     // MARK: Commands
 
-    func enqueue(_ job: QueueJob) {
+    func enqueue(_ job: QueueJob) { enqueue([job]) }
+
+    /// One task, so a batch keeps its order.
+    func enqueue(_ added: [QueueJob]) {
         // Shown at once (as waiting); the queue's next update replaces the whole list.
-        if self.job(job.id) == nil { jobs.append(job) }
-        Task { await queue.enqueue(job) }
+        for job in added where self.job(job.id) == nil { jobs.append(job) }
+        Task { for job in added { await queue.enqueue(job) } }
     }
 
     func cancel(_ id: String) { Task { await queue.cancel(id) } }

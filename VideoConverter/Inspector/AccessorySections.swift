@@ -16,6 +16,7 @@ struct AccessorySections: View, EditRecipeSection {
     let allIssues: [ValidationIssue]
 
     @State private var message: String?
+    @State private var speechLanguage = SpeechLanguage.automatic
     @FocusedValue(\.framePreview) private var focusedPreview
 
     private var preview: PreviewModel? { focusedPreview?.sourceID == sourceID ? focusedPreview : nil }
@@ -101,11 +102,35 @@ struct AccessorySections: View, EditRecipeSection {
                     .accessibilityIdentifier("fontSubstitutionNote")
             }
             if let message { Label(message, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true) }
+            speech
             ForEach(allIssues.under(EditIssueFields.subtitles)) { IssueRow(issue: $0) }
         }
         // The file is read once per identity, off the main actor; the view only shows the result.
         .task(id: assFile) {
             if let assFile { await model.inspectSubtitleFonts(assFile) }
+        }
+    }
+
+    /// Subtitles from speech (D56): only a pointer to Settings until the person turns it on.
+    @ViewBuilder
+    private var speech: some View {
+        if model.preferences.automaticSubtitles {
+            Picker("Spoken language", selection: $speechLanguage) {
+                Text("Detect").tag(SpeechLanguage.automatic)
+                ForEach(SpeechLanguage.offered.sorted { Format.language($0.code) < Format.language($1.code) }, id: \.self) {
+                    Text(Format.language($0.code)).tag($0)
+                }
+            }
+            .help("Choosing the language is more reliable than detecting it, above all for short sentences.")
+            .accessibilityIdentifier("speechLanguagePicker")
+            HelperControls(model: model, sourceID: sourceID, kind: .speech, identifier: "createSubtitlesButton",
+                           title: "Create Subtitles from Speech", blocked: model.transcribeBlockedReason(sourceID)) {
+                model.transcribe(sourceID, language: speechLanguage)
+            }
+            Text("Runs offline on this Mac. Saves a new .srt file in the destination folder.").secondaryNote(wraps: true)
+        } else {
+            Text("Subtitles can also be created from speech, offline on this Mac. Turn it on in Settings › Subtitles.").secondaryNote(wraps: true)
+            SettingsLink { Text("Open Settings…") }
         }
     }
 

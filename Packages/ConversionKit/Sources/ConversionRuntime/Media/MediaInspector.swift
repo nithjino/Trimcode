@@ -66,24 +66,7 @@ public struct MediaInspector: Sendable {
             standardOutputRetention: .head(outputLimit),
             standardErrorRetention: .tail(16 << 10)
         )
-        let result: ProcessResult
-        if let run {
-            switch await run(request) {
-            case nil: throw .canceled
-            case .failure(let error)?: throw .launchFailed(error.description)
-            case .success(let finished)?: result = finished
-            }
-        } else {
-            do {
-                result = try await runner.run(request)
-            } catch let error as ProcessLaunchError {
-                throw .launchFailed(error.description)
-            } catch is CancellationError {
-                throw .canceled
-            } catch {
-                throw .launchFailed(String(describing: error))
-            }
-        }
+        let result = try await launch(request, run: run)
         if result.stopReason == .timedOut { throw .timedOut }
         if result.stopReason == .canceled { throw .canceled }
         if result.standardOutputTruncated { throw .outputTooLarge }
@@ -106,6 +89,7 @@ public struct MediaInspector: Sendable {
         } catch {
             throw .noStreams
         }
+        try await addFrameMetadata(to: &asset, path: path, ffprobePath: ffprobePath, run: run)
         // Without a recorded time (screen recordings, some dashcams), the file's creation date is
         // the best recording date there is (D32).
         if asset.container.creationTime == nil,
@@ -113,6 +97,50 @@ public struct MediaInspector: Sendable {
             asset.container.creationTime = created.ISO8601Format()
         }
         return asset
+    }
+
+    private func launch(_ request: ProcessRequest, run: ChildRun?) async throws(InspectionError) -> ProcessResult {
+        if let run {
+            switch await run(request) {
+            case nil: throw .canceled
+            case .failure(let error)?: throw .launchFailed(error.description)
+            case .success(let finished)?: return finished
+            }
+        }
+        do {
+            return try await runner.run(request)
+        } catch let error as ProcessLaunchError {
+            throw .launchFailed(error.description)
+        } catch is CancellationError {
+            throw .canceled
+        } catch {
+            throw .launchFailed(String(describing: error))
+        }
+    }
+
+    /// HDR10+ and Dolby Vision without a container record are only visible in a decoded frame
+    /// (decision D51). A frame that can't be read leaves them unknown; the file stays usable.
+    private func addFrameMetadata(to asset: inout MediaAsset, path: String, ffprobePath: String, run: ChildRun?) async throws(InspectionError) {
+        for index in asset.streams.indices {
+            guard let video = asset.streams[index].video, !asset.streams[index].isAttachedPicture, video.mayCarryFrameMetadata else { continue }
+            let request = ProcessRequest(
+                executable: URL(filePath: ffprobePath),
+                arguments: FFmpegArguments.firstFrameSideData(path: path, streamIndex: asset.streams[index].index),
+                timeout: timeout, standardOutputRetention: .head(256 << 10), standardErrorRetention: .tail(4 << 10)
+            )
+            let result: ProcessResult
+            do {
+                result = try await launch(request, run: run)
+            } catch .canceled {
+                throw .canceled
+            } catch {
+                continue
+            }
+            if result.stopReason == .canceled { throw .canceled }
+            guard result.succeeded else { continue }
+            asset.streams[index].video?.addFrameMetadata(String(decoding: result.standardOutput, as: UTF8.self))
+        }
+        asset.notes = ProbeNormalizer.notes(for: asset)
     }
 
     /// Identity of the regular file at `path` (symlinks resolved), or why it cannot be used.

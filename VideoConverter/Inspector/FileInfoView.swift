@@ -70,11 +70,7 @@ struct FileInfoView: View {
             if let range = video.colorRange { row("Color Range", range == "tv" ? "Limited (tv)" : range == "pc" ? "Full (pc)" : range) }
             if let primaries = video.colorPrimaries { row("Color Primaries", primaries) }
             if let transfer = video.colorTransfer { row("Transfer", transfer) }
-            switch video.dynamicRange {
-            case .hdrPQ: row("Dynamic Range", "HDR (PQ)")
-            case .hdrHLG: row("Dynamic Range", "HDR (HLG)")
-            case .sdr, .unspecified: EmptyView()
-            }
+            if let hdr = video.hdrName { row("HDR Format", hdr) }
             if video.hasAlpha { row("Transparency", "Yes") }
         }
         row("Bitrate", FileInfo.bitrate(stream.bitRate), id: "fileInfoVideoBitrate")

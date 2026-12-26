@@ -77,10 +77,16 @@ public enum ProbeNormalizer {
         let realRate = Rational.parse(dto.realFrameRate)
         let averageRate = Rational.parse(dto.averageFrameRate)
         let transfer = color(dto.colorTransfer)
-        let dynamicRange: VideoProperties.DynamicRange = switch transfer {
-        case "smpte2084": .hdrPQ
-        case "arib-std-b67": .hdrHLG
-        case nil: .unspecified
+        let dolbyVision = dto.sideData.first { $0.dolbyVisionProfile != nil }.flatMap { data in
+            data.dolbyVisionProfile.map { DolbyVision(profile: $0, compatibilityID: data.dolbyVisionCompatibilityID ?? 0) }
+        }
+        let dynamicRange: VideoProperties.DynamicRange = switch (transfer, dolbyVision?.baseLayer) {
+        case ("smpte2084", _): .hdrPQ
+        case ("arib-std-b67", _): .hdrHLG
+        // Without a transfer tag, Dolby Vision's own record says what the picture underneath is.
+        case (nil, .hdr10): .hdrPQ
+        case (nil, .hlg): .hdrHLG
+        case (nil, _): .unspecified
         default: .sdr
         }
         let displayMatrix = dto.sideData.first { $0.type == "Display Matrix" || $0.displayMatrix != nil }
@@ -99,7 +105,8 @@ public enum ProbeNormalizer {
             colorSpace: color(dto.colorSpace),
             colorRange: color(dto.colorRange),
             dynamicRange: dynamicRange,
-            fieldOrder: dto.fieldOrder.flatMap { $0 == "unknown" ? nil : $0 }
+            fieldOrder: dto.fieldOrder.flatMap { $0 == "unknown" ? nil : $0 },
+            dolbyVision: dolbyVision
         )
     }
 
@@ -154,7 +161,7 @@ public enum ProbeNormalizer {
 
     // MARK: Notes
 
-    static func notes(for asset: MediaAsset) -> [ValidationIssue] {
+    public static func notes(for asset: MediaAsset) -> [ValidationIssue] {
         var notes: [ValidationIssue] = []
         if asset.videoStreams.isEmpty {
             notes.append(ValidationIssue(.noVideoStream, .error, field: "source.video",
@@ -173,13 +180,15 @@ public enum ProbeNormalizer {
                                              message: "Video track \(stream.index) has no readable picture size."))
                 continue
             }
-            switch video.dynamicRange {
-            case .hdrPQ, .hdrHLG:
-                notes.append(ValidationIssue(.hdrUnsupported, .warning, field: field,
-                                             message: "Video track \(stream.index) is HDR. It can be converted only as standard dynamic range (SDR).",
-                                             recovery: "Turn on Tone Map HDR to SDR in the Video section."))
-            case .sdr, .unspecified:
-                break
+            if let name = video.hdrName {
+                if video.lacksUsableBaseLayer {
+                    notes.append(ValidationIssue(.hdrUnsupported, .warning, field: field,
+                                                 message: "Video track \(stream.index) is \(name). It can only be kept as it is: converting it, to HDR or SDR, would give green and purple colors.",
+                                                 recovery: "Choose Keep Original in the Video section, or use an HDR10, HLG, or SDR version."))
+                } else {
+                    notes.append(ValidationIssue(.hdrSource, .info, field: field,
+                                                 message: "Video track \(stream.index) is \(name). Choose in the Video section whether to keep HDR or convert to SDR."))
+                }
             }
             if video.hasAlpha {
                 notes.append(ValidationIssue(.alphaUnsupported, .warning, field: field,

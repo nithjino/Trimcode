@@ -118,7 +118,7 @@ struct ProbeNormalizationTests {
     @Test func hdrAndAlphaAreDetected() throws {
         let hdr = try asset("hdr-tagged")
         #expect(hdr.stream(at: 0)?.video?.dynamicRange == .hdrPQ)
-        #expect(hdr.notes.contains(.hdrUnsupported))
+        #expect(hdr.notes.contains(.hdrSource))
         let alpha = try asset("alpha-prores")
         #expect(alpha.stream(at: 0)?.video?.hasAlpha == true)
         #expect(alpha.notes.contains(.alphaUnsupported))
@@ -160,7 +160,7 @@ struct ProbeNormalizationTests {
         #expect(media.stream(at: 6)?.video?.orientation == .rotatedClockwise(degrees: 90), "legacy rotate tag is clockwise")
         #expect(media.stream(at: 6)?.video?.frameTiming == .unverified(nominal: Rational(30000, 1001)))
         if case .unsupported = media.stream(at: 7)?.video?.orientation {} else { Issue.record("45.5° must be unsupported") }
-        for code in [ValidationIssue.Code.durationUnknown, .hdrUnsupported, .orientationUnsupported, .interlacedSource,
+        for code in [ValidationIssue.Code.durationUnknown, .hdrSource, .orientationUnsupported, .interlacedSource,
                      .frameRateUnverified, .bitmapSubtitlesPresent] {
             #expect(media.notes.contains(code), "\(code)")
         }

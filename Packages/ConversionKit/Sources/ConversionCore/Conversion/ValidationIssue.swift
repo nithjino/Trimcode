@@ -19,6 +19,10 @@ public struct ValidationIssue: Sendable, Hashable, Codable, Identifiable {
         case durationUnknown
         case frameRateUnverified
         case hdrUnsupported
+        case hdrSource
+        case hdrUntagged
+        case hdrColorAssumed
+        case dynamicMetadataDropped
         case alphaUnsupported
         case orientationUnsupported
         case interlacedSource

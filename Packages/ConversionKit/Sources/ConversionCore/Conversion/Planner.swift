@@ -191,9 +191,8 @@ public enum Planner {
         }
         let videoIndex = stream.index
         let field = "source.streams[\(videoIndex)]"
-        if !audioOnly, video.isHDR, !settings.edits.toneMapHDR {
-            issues.block(.hdrUnsupported, field, "This video is HDR. It can be converted only as standard dynamic range (SDR).",
-                         "Turn on Tone Map HDR to SDR in the Video section.")
+        if !audioOnly {
+            HDRPolicy.check(stream, video, settings: settings, container: container, profile: videoProfile, issues: &issues)
         }
         if !audioOnly, video.hasAlpha {
             issues.block(.alphaUnsupported, field, "This video has transparency, which this version cannot preserve.",
@@ -233,7 +232,7 @@ public enum Planner {
             if picture.subtitles?.mode == .softTrack { picture.subtitles = nil }
             if !picture.isEmpty {
                 issues.block(.copyUnsupported, "output.video.encoder",
-                             "Keeping the original video can't be combined with trimming, cropping, resizing, rotating, flipping, a frame rate change, or other edits.",
+                             "Keeping the original video can't be combined with trimming, cropping, resizing, rotating, flipping, a frame rate change, converting HDR to SDR, or other edits.",
                              "Remove the edits, or choose a video codec to convert the video.")
             }
             if !StreamCopy.canCopyVideo(stream.codecName, into: container.id) {
@@ -399,7 +398,13 @@ public enum Planner {
             [.palette(colors: Int(colors))]
         } else { [] }
         let videoCodec = videoProfile?.codec ?? CodecID(rawValue: stream.codecName ?? "unknown")
-        let pixelFormat = videoProfile?.pixelFormat ?? video.pixelFormat ?? ""
+        // HDR stays HDR unless it is tone-mapped; a copy also keeps Dolby Vision on an SDR picture (D51).
+        let hdr: PlannedHDR? = (video.isHDR && !settings.edits.toneMapHDR) || (copiesVideo && video.dolbyVision != nil)
+            ? PlannedHDR(transfer: video.colorTransfer ?? (copiesVideo ? nil : video.dynamicRange == .hdrHLG ? "arib-std-b67" : "smpte2084"),
+                         dolbyVisionProfile: video.dolbyVision?.profile) : nil
+        let pixelFormat = (hdr == nil ? nil : videoProfile?.hdrPixelFormat) ?? videoProfile?.pixelFormat ?? video.pixelFormat ?? ""
+        // What FFprobe reads back: GIF decodes to RGB (D35), and p010 is an input layout of 10-bit 4:2:0.
+        let probedFormat = videoCodec == .gif ? "bgra" : pixelFormat == "p010le" ? "yuv420p10le" : pixelFormat
         let plan = ConversionPlan(
             id: planID,
             draftRevision: draft.revision,
@@ -412,7 +417,7 @@ public enum Planner {
                 streamIndex: videoIndex, encoder: videoProfile?.encoder ?? .copy, codec: videoCodec,
                 rateControl: copiesVideo ? .copy : settings.video.rateControl, speed: settings.video.speed, pixelFormat: pixelFormat,
                 filters: compiled.filters + palette, clearsDisplayMatrix: compiled.clearsDisplayMatrix, width: width, height: height,
-                budget: budget, colorRange: compiled.colorRange
+                budget: budget, colorRange: compiled.colorRange, hdr: hdr
             ),
             audio: plannedAudio,
             omitted: omitted,
@@ -427,11 +432,10 @@ public enum Planner {
             expected: ExpectedOutput(
                 container: container.id,
                 probeFormatName: container.probeFormatName,
-                // FFmpeg decodes GIF to RGB, so that is what the check reads back (D35).
-                video: audioOnly ? nil : ExpectedOutput.Video(codec: videoCodec, width: width, height: height, pixelFormat: videoCodec == .gif ? "bgra" : pixelFormat,
+                video: audioOnly ? nil : ExpectedOutput.Video(codec: videoCodec, width: width, height: height, pixelFormat: probedFormat,
                                             copiedGeometry: copiesVideo ? ExpectedOutput.CopiedGeometry(sampleAspectRatio: video.sampleAspectRatio,
                                                                                                         orientation: video.orientation) : nil,
-                                            colorRange: compiled.colorRange),
+                                            colorRange: compiled.colorRange, hdr: hdr),
                 audio: expectedAudio,
                 duration: compiled.knownDuration(sourceDuration: asset.duration),
                 durationTolerance: durationTolerance(frameRate: outputFrameRate(settings.edits, video),

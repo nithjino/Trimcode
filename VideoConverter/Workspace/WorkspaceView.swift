@@ -143,6 +143,11 @@ struct SidebarView: View {
         if items.count == 1, let item = items.first {
             switch item {
             case .source(let id):
+                Button("Copy Settings") { model.workspace.copySettings(id) }
+                    .disabled(model.workspace.source(id)?.asset == nil)
+                Button("Paste Settings") { model.workspace.pasteSettings(onto: [id]) }
+                    .disabled(model.workspace.copiedSettings == nil || model.workspace.source(id)?.asset == nil)
+                Divider()
                 Button("Remove from List") { model.workspace.remove(id) }
             case .job(let id):
                 if let job = model.jobs.job(id) {
@@ -164,8 +169,16 @@ struct SidebarView: View {
                 case .recovery: false
                 }
             }
-            if items == model.workspace.selectedItems, model.workspace.selectedJoin != nil {
-                Button("Join \(items.count) Videos") { model.workspace.joinSelected() }
+            if items == model.workspace.selectedItems {
+                if model.canConvert {
+                    Button(model.primaryActionTitle) { model.convertSelection() }
+                }
+                if model.workspace.copiedSettings != nil {
+                    Button("Paste Settings") { model.workspace.pasteSettings(onto: model.workspace.selectedSources.map(\.id)) }
+                }
+                if model.workspace.selectedJoin != nil {
+                    Button("Join \(items.count) Videos") { model.workspace.joinSelected() }
+                }
                 Divider()
             }
             if !removable.isEmpty {
@@ -257,6 +270,8 @@ struct DetailView: View {
         Group {
             if model.toolsUnavailable {
                 ToolSetupView(model: model)
+            } else if workspace.selectedSources.count > 1 {
+                BatchView(model: model)
             } else if workspace.selectedItems.count > 1 {
                 ContentUnavailableView("\(workspace.selectedItems.count) Items Selected", systemImage: "square.stack",
                                        description: Text("Press Delete or Control-click to remove them from the list. Files on disk are not changed."))

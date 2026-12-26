@@ -114,6 +114,10 @@ struct FormatProfileTests {
         let av1 = try planned(try planned("av-basic", preset: PresetRegistry.av1, capabilities: caps))
         #expect(av1.expected.probeFormatName == "matroska" && av1.expected.audio?.codec == .opus)
         #expect(av1.summary == "MKV · AV1 · Opus")
+        let av1MP4 = try planned(try planned("av-basic", preset: PresetRegistry.generalMP4, capabilities: caps) {
+            $0 = FormatChanges.changeVideoEncoder($0, to: .libsvtav1).settings
+        })
+        #expect(av1MP4.expected.probeFormatName == "mp4" && av1MP4.summary == "MP4 · AV1 · AAC")
     }
 
     @Test func vorbisAbsenceIsHandledCleanly() throws {

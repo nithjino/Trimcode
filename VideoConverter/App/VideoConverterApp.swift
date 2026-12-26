@@ -144,6 +144,13 @@ struct AppCommands: Commands {
             Button("Clear History") { model.jobs.clearHistory() }
                 .disabled(model.jobs.history.isEmpty)
             Divider()
+            Button("Copy Settings") { editSelection { model.workspace.copySettings($0) } }
+                .keyboardShortcut("c", modifiers: [.command, .option])
+                .disabled(model.workspace.selectedSource?.asset == nil)
+            Button("Paste Settings") { model.workspace.pasteSettings(onto: model.workspace.selectedSources.map(\.id)) }
+                .keyboardShortcut("v", modifiers: [.command, .option])
+                .disabled(model.workspace.copiedSettings == nil || model.workspace.selectedSources.isEmpty)
+            Divider()
             // Edits for the selected source (also in the inspector); ⌘Z undoes each.
             let editable = model.workspace.selectedSource?.asset != nil
             Button("Rotate Left") { editSelection { model.workspace.rotate($0, clockwise: false) } }

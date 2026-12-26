@@ -141,6 +141,18 @@ struct FormatIntegrationTests: IntegrationSuite {
         }
     }
 
+    @Test func av1MP4() async throws {
+        try await requiring {
+            let result = try await export(preset: PresetRegistry.generalMP4) { settings in
+                settings = FormatChanges.changeVideoEncoder(settings, to: .libsvtav1).settings
+            }
+            let video = try #require(streams(result).first { $0["codec_type"] as? String == "video" })
+            #expect(video["codec_name"] as? String == "av1" && video["codec_tag_string"] as? String == "av01")
+            #expect(result.output.audioStreams.first?.codecName == "aac")
+            #expect(result.output.container.formatNames.contains("mp4"))
+        }
+    }
+
     @Test func vp8WebMAtAverageBitrate() async throws {
         try await requiring {
             let result = try await export(preset: PresetRegistry.webm) { settings in

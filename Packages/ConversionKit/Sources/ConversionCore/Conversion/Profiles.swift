@@ -182,6 +182,8 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
     public var speeds: [EncoderSpeed]
     public var defaultSpeed: String
     public var pixelFormat: String
+    /// 10-bit format that keeps an HDR source HDR (D51); `nil` when players don't support HDR in this codec.
+    public var hdrPixelFormat: String? = nil
     /// Output width/height must be multiples of these (4:2:0 → 2×2; 4:2:2 → 2×1).
     public var widthAlignment: Int
     public var heightAlignment: Int
@@ -223,7 +225,7 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
 
     /// Encoder arguments for the planned settings; `nil` for an unsupported combination.
     /// A target size needs the budgeted video bitrate (`budget`).
-    public func arguments(rateControl: RateControl, speed: String, container: ContainerID, budget: SizeBudget? = nil) -> [String]? {
+    public func arguments(rateControl: RateControl, speed: String, container: ContainerID, budget: SizeBudget? = nil, hdr: PlannedHDR? = nil) -> [String]? {
         guard supports(rateControl), speeds.contains(where: { $0.value == speed }) else { return nil }
         var arguments = ["-c:v", encoder.rawValue]
         switch family {
@@ -242,7 +244,7 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
             break
         case .videoToolboxH264, .videoToolboxHEVC:
             // Hardware only: never let VideoToolbox fall back to a software path silently.
-            arguments += ["-allow_sw", "0", "-profile:v", family == .videoToolboxH264 ? "high" : "main"]
+            arguments += ["-allow_sw", "0", "-profile:v", family == .videoToolboxH264 ? "high" : hdr == nil ? "main" : "main10"]
             if family == .videoToolboxHEVC, container.tagsHEVCAsHVC1 { arguments += ["-tag:v", "hvc1"] }
         }
         switch rateControl {
@@ -263,7 +265,12 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
         case .copy:
             return nil
         }
-        return arguments + ["-pix_fmt", pixelFormat]
+        guard let hdr else { return arguments + ["-pix_fmt", pixelFormat] }
+        guard let hdrPixelFormat else { return nil }
+        // Color tags and mastering metadata travel with the frames. These two encoders would also try to
+        // re-create Dolby Vision, which edits and re-encoding make inaccurate.
+        if hdr.dolbyVisionProfile != nil, family == .x265 || family == .svtAV1 { arguments += ["-dolbyvision", "0"] }
+        return arguments + ["-pix_fmt", hdrPixelFormat]
     }
 }
 
@@ -302,7 +309,7 @@ public enum ProfileRegistry {
 
     public static let containers: [ContainerID: ContainerProfile] = [
         .mp4: ContainerProfile(id: .mp4, displayName: "MP4", muxer: "mp4", fileExtension: "mp4", probeFormatName: "mp4", fastStart: true,
-                               videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox], audioEncoders: [.aac]),
+                               videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox, .libsvtav1], audioEncoders: [.aac]),
         .mov: ContainerProfile(id: .mov, displayName: "MOV", muxer: "mov", fileExtension: "mov", probeFormatName: "mov", fastStart: true,
                                videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox, .proresKS],
                                audioEncoders: [.aac, .pcmS16LE, .pcmS24LE]),
@@ -339,13 +346,13 @@ public enum ProfileRegistry {
         .libx265: VideoEncoderProfile(
             encoder: .libx265, codec: .hevc, displayName: "HEVC (x265)", family: .x265,
             quality: crf51, defaultQuality: 26, supportsAverageBitrate: true, bitrateRange: 100_000...200_000_000, defaultBitrate: 3_000_000,
-            speeds: x26xSpeeds, defaultSpeed: "medium", pixelFormat: "yuv420p", widthAlignment: 2, heightAlignment: 2
+            speeds: x26xSpeeds, defaultSpeed: "medium", pixelFormat: "yuv420p", hdrPixelFormat: "yuv420p10le", widthAlignment: 2, heightAlignment: 2
         ),
         .libvpxVP9: VideoEncoderProfile(
             encoder: .libvpxVP9, codec: .vp9, displayName: "VP9 (libvpx)", family: .vp9,
             quality: crf63, defaultQuality: 32, supportsAverageBitrate: true, bitrateRange: 100_000...200_000_000, defaultBitrate: 3_000_000,
             speeds: (0...5).map { EncoderSpeed(value: String($0), label: ["Slowest", "Slower", "Slow", "Balanced", "Fast", "Fastest"][$0]) },
-            defaultSpeed: "4", pixelFormat: "yuv420p", widthAlignment: 2, heightAlignment: 2,
+            defaultSpeed: "4", pixelFormat: "yuv420p", hdrPixelFormat: "yuv420p10le", widthAlignment: 2, heightAlignment: 2,
             supportsTwoPass: true, targetSizeReserve: 0.08
         ),
         .libvpx: VideoEncoderProfile(
@@ -359,7 +366,7 @@ public enum ProfileRegistry {
             quality: QualityScale(range: 1...63, step: 1, lowerIsBetter: true, name: "CRF", valueNames: [:]), defaultQuality: 32,
             supportsAverageBitrate: false, bitrateRange: 100_000...200_000_000, defaultBitrate: 2_000_000,
             speeds: (2...12).map { EncoderSpeed(value: String($0), label: "Preset \($0)\($0 <= 4 ? " (slow)" : $0 >= 10 ? " (fast)" : "")") },
-            defaultSpeed: "8", pixelFormat: "yuv420p", widthAlignment: 2, heightAlignment: 2
+            defaultSpeed: "8", pixelFormat: "yuv420p", hdrPixelFormat: "yuv420p10le", widthAlignment: 2, heightAlignment: 2
         ),
         .proresKS: VideoEncoderProfile(
             encoder: .proresKS, codec: .prores, displayName: "ProRes (prores_ks)", family: .proRes,
@@ -368,7 +375,7 @@ public enum ProfileRegistry {
             defaultQuality: 2, supportsAverageBitrate: false, bitrateRange: 1...1, defaultBitrate: 1,
             speeds: [EncoderSpeed(value: "default", label: "Default")], defaultSpeed: "default",
             // No alpha profiles in v1 (section 5.2); 10-bit 4:2:2 does not restore lost source detail.
-            pixelFormat: "yuv422p10le", widthAlignment: 2, heightAlignment: 1
+            pixelFormat: "yuv422p10le", hdrPixelFormat: "yuv422p10le", widthAlignment: 2, heightAlignment: 1
         ),
         // Bitrate only: VideoToolbox has no CRF, so the quality slider is never reused (section 5.3).
         .h264VideoToolbox: VideoEncoderProfile(
@@ -382,7 +389,7 @@ public enum ProfileRegistry {
             encoder: .hevcVideoToolbox, codec: .hevc, displayName: "HEVC (Apple hardware)", family: .videoToolboxHEVC,
             quality: nil, defaultQuality: nil, supportsAverageBitrate: true, bitrateRange: 500_000...100_000_000, defaultBitrate: 5_000_000,
             speeds: [EncoderSpeed(value: "default", label: "Default")], defaultSpeed: "default",
-            pixelFormat: "yuv420p", widthAlignment: 2, heightAlignment: 2,
+            pixelFormat: "yuv420p", hdrPixelFormat: "p010le", widthAlignment: 2, heightAlignment: 2,
             isHardware: true, softwareEquivalent: .libx265
         ),
         // The quality number is the palette's color count (D35).

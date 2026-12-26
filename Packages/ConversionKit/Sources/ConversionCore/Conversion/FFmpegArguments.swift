@@ -40,8 +40,9 @@ public enum FFmpegArguments {
     /// A two-pass plan needs `pass`; a single-pass plan must not get one.
     /// `assets` holds the attempt's rendered captions (M9); a plan with captions needs them.
     /// `sample` encodes only that window of the output, for a size estimate (`SizeEstimate`).
+    /// `lossless` stores the edited picture exactly instead, as `QualitySearch`'s reference.
     public static func encode(_ plan: ConversionPlan, inputPath: String, outputPath: String, pass: Pass? = nil,
-                              assets: AuxiliaryAssets = .none, sample: TimeRange? = nil) -> [String]? {
+                              assets: AuxiliaryAssets = .none, sample: TimeRange? = nil, lossless: Bool = false) -> [String]? {
         // `nil` for audio-only formats (D36): the picture is left out.
         let video = plan.video
         guard ((video?.passCount ?? 1) == 2) == (pass != nil), pass.map({ (1...2).contains($0.number) }) ?? true else { return nil }
@@ -105,7 +106,10 @@ public enum FFmpegArguments {
             // Stream copy: no filters, timing changes, or pixel conversion (section 5.4).
             guard video.filters.isEmpty, plan.trim == nil, !video.clearsDisplayMatrix else { return nil }
             arguments += ["-c:v", "copy"]
-            if video.codec == .hevc, plan.container.id.tagsHEVCAsHVC1 { arguments += ["-tag:v", "hvc1"] }
+            // Dolby Vision profile 5 has its own sample entry: `hvc1` would promise a plain HEVC picture.
+            if video.codec == .hevc, plan.container.id.tagsHEVCAsHVC1 { arguments += ["-tag:v", video.hdr?.dolbyVisionProfile == 5 ? "dvh1" : "hvc1"] }
+            // FFmpeg's MP4/MOV writer leaves the Dolby Vision record out unless asked.
+            if video.hdr?.dolbyVisionProfile != nil, plan.container.fastStart { arguments += ["-strict", "unofficial"] }
         } else if let video {
             if graph == nil, !video.filters.isEmpty {
                 arguments += ["-filter:v", VideoFilter.chain(video.filters)]
@@ -118,8 +122,8 @@ public enum FFmpegArguments {
             arguments += preserveVideoTimestamps
             if let range = video.colorRange { arguments += ["-color_range", range] }
             guard let videoProfile = ProfileRegistry.videoEncoders[video.encoder],
-                  let videoEncoder = videoProfile.arguments(rateControl: video.rateControl, speed: video.speed,
-                                                            container: plan.container.id, budget: video.budget) else {
+                  let videoEncoder = lossless ? ["-c:v", "ffv1", "-pix_fmt", video.pixelFormat] : videoProfile.arguments(rateControl: video.rateControl, speed: video.speed,
+                                                            container: plan.container.id, budget: video.budget, hdr: video.hdr) else {
                 return nil
             }
             arguments += videoEncoder
@@ -234,6 +238,13 @@ public enum FFmpegArguments {
     public static func probe(path: String) -> [String] {
         ["-hide_banner", "-v", "error", "-protocol_whitelist", "file",
          "-show_format", "-show_streams", "-show_chapters", "-of", "json", "file:" + path]
+    }
+
+    /// Side data types of one video stream's first frame: HDR10+ and unlabeled Dolby Vision are
+    /// only visible there.
+    public static func firstFrameSideData(path: String, streamIndex: Int) -> [String] {
+        ["-hide_banner", "-v", "error", "-protocol_whitelist", "file", "-select_streams", String(streamIndex), "-read_intervals", "%+#1",
+         "-show_frames", "-show_entries", "frame_side_data=side_data_type", "-of", "json", "file:" + path]
     }
 
     /// The first video stream's packet times, one `pts,duration` line each (see `OutputVerifier.packetEnd`).

@@ -122,6 +122,18 @@ extension ConversionDraft.Settings {
 /// anything it had to change, which the inspector shows. The planner still blocks any invalid
 /// combination, so these rules are a convenience, not the safety boundary.
 public enum FormatChanges {
+    /// One video's settings, copied to use on others (D52).
+    public struct CopiedSettings: Sendable, Hashable {
+        public var settings: ConversionDraft.Settings
+        /// The picture they were made for: crop and range conversion depend on it.
+        public var video: VideoProperties?
+
+        public init(settings: ConversionDraft.Settings, asset: MediaAsset) {
+            self.settings = settings
+            video = settings.selectedVideo(in: asset)?.video
+        }
+    }
+
     public struct Result: Sendable, Hashable {
         public var settings: ConversionDraft.Settings
         public var changes: [String]
@@ -168,7 +180,9 @@ public enum FormatChanges {
         if encoder == .copy {
             var settings = settings
             settings.video = .init(encoder: .copy, rateControl: .copy, speed: "default")
-            return Result(settings: settings, changes: [])
+            guard settings.edits.toneMapHDR else { return Result(settings: settings, changes: []) }
+            settings.edits.toneMapHDR = false
+            return Result(settings: settings, changes: ["Convert to SDR was turned off, because the original video is kept as it is."])
         }
         guard let profile = ProfileRegistry.videoEncoders[encoder] else { return Result(settings: settings, changes: []) }
         var settings = settings
@@ -211,6 +225,50 @@ public enum FormatChanges {
             settings.audioEncoding.bitrate = nil
         }
         return Result(settings: settings, changes: [])
+    }
+
+    /// Copied settings applied to another video (D52): the format, encoding, and edits that mean
+    /// the same on any video. What belongs to one video stays the target's: its tracks, times
+    /// (trim, segments, timed layers), subtitles, replacement audio, joined videos, blurs, name,
+    /// title, and folder. Crop needs the same picture size, and an HDR choice an HDR video.
+    public static func paste(_ copied: CopiedSettings, onto settings: ConversionDraft.Settings, asset: MediaAsset) -> ConversionDraft.Settings {
+        let source = copied.settings
+        var settings = settings
+        settings.presetID = source.presetID
+        settings.container = source.container
+        settings.video = source.video
+        settings.audioEncoding = source.audioEncoding
+        settings.outputFileName = fileName(settings.outputFileName, for: source.container)
+        if source.audio == .none {
+            settings.audio = .none
+        } else if settings.audio == .none, let audio = StreamSelection.defaultAudio(in: asset) {
+            settings.audio = .stream(index: audio.index)
+        }
+
+        let video = settings.selectedVideo(in: asset)?.video
+        var edits = settings.edits
+        edits.rotation = source.edits.rotation
+        edits.flipHorizontal = source.edits.flipHorizontal
+        edits.flipVertical = source.edits.flipVertical
+        edits.resize = source.edits.resize
+        edits.frameRate = source.edits.frameRate
+        edits.speed = source.edits.speed
+        edits.speedAudio = source.edits.speedAudio
+        edits.reverse = source.edits.reverse
+        edits.reverseAudio = source.edits.reverseAudio
+        edits.deinterlace = source.edits.deinterlace
+        edits.denoise = source.edits.denoise
+        edits.fadeIn = source.edits.fadeIn
+        edits.fadeOut = source.edits.fadeOut
+        edits.fadeAudio = source.edits.fadeAudio
+        edits.normalizeLoudness = source.edits.normalizeLoudness
+        edits.captions = source.edits.captions.filter { $0.interval == nil }
+        edits.overlays = source.edits.overlays.filter { $0.interval == nil && $0.keyframes.isEmpty }
+        edits.toneMapHDR = source.edits.toneMapHDR && video?.isHDR == true
+        if let video, let from = copied.video, video.displaySize == from.displaySize { edits.crop = source.edits.crop }
+        if video?.colorRange == copied.video?.colorRange { edits.rangeConversion = source.edits.rangeConversion }
+        settings.edits = edits
+        return settings
     }
 
     /// The explicit software retry after a hardware encoder failed (M7, section 8.2): the

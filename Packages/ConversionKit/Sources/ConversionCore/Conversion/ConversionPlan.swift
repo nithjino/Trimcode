@@ -24,6 +24,8 @@ public enum VideoFilter: Sendable, Hashable, Codable {
     /// HDR (BT.2020 PQ, or HLG when `hlg`) to SDR BT.709 limited range with the Hable curve
     /// (D41). zscale also sets the frames' color tags, so the encoder writes BT.709.
     case toneMapToSDR(hlg: Bool)
+    /// Writes the BT.2020 PQ or HLG tags an HDR source leaves out (D51); samples don't change.
+    case tagHDR(hlg: Bool)
 
     var graphSyntax: String {
         switch self {
@@ -52,6 +54,8 @@ public enum VideoFilter: Sendable, Hashable, Codable {
             }
         case .palette(let colors):
             "split[pal0][pal1];[pal0]palettegen=max_colors=\(colors):stats_mode=diff[pal2];[pal1][pal2]paletteuse=dither=bayer:bayer_scale=3"
+        case .tagHDR(let hlg):
+            "setparams=color_primaries=bt2020:color_trc=\(hlg ? "arib-std-b67" : "smpte2084"):colorspace=bt2020nc"
         case .toneMapToSDR(let hlg):
             "zscale=tin=\(hlg ? "arib-std-b67" : "smpte2084"):pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,"
                 + "zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p10le"
@@ -96,6 +100,8 @@ public struct ExpectedOutput: Sendable, Hashable, Codable {
         public var copiedGeometry: CopiedGeometry?
         /// The range tag an explicit range conversion must produce ("tv" or "pc", M8).
         public var colorRange: String?
+        /// HDR kept as HDR (D51): the transfer tag, and for a copy the Dolby Vision profile, that must survive.
+        public var hdr: PlannedHDR? = nil
     }
 
     public struct CopiedGeometry: Sendable, Hashable, Codable {
@@ -124,6 +130,14 @@ public struct ExpectedOutput: Sendable, Hashable, Codable {
     public var subtitle: CodecID?
 }
 
+/// HDR carried into the output (D51). `nil` in a plan means SDR.
+public struct PlannedHDR: Sendable, Hashable, Codable {
+    /// `smpte2084` or `arib-std-b67`; `nil` for copied Dolby Vision without a transfer tag.
+    public var transfer: String?
+    /// The source's Dolby Vision profile: a stream copy keeps it, an encode leaves it out.
+    public var dolbyVisionProfile: Int?
+}
+
 public struct PlannedVideo: Sendable, Hashable, Codable {
     public var streamIndex: Int
     public var encoder: EncoderID
@@ -140,6 +154,7 @@ public struct PlannedVideo: Sendable, Hashable, Codable {
     public var budget: SizeBudget?
     /// Output range tag written after an explicit range conversion (M8).
     public var colorRange: String?
+    public var hdr: PlannedHDR? = nil
 
     /// Stream copy: the source video is kept as it is (no filters, no re-encode).
     public var isCopy: Bool { encoder == .copy }

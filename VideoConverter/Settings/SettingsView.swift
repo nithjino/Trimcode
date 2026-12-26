@@ -13,6 +13,9 @@ struct SettingsView: View {
             Tab("Tools", systemImage: "wrench.and.screwdriver") {
                 ToolsSettingsView(model: model)
             }
+            Tab("Subtitles", systemImage: "captions.bubble") {
+                SubtitleSettingsView(model: model)
+            }
             Tab("Storage", systemImage: "internaldrive") {
                 StorageSettingsView(model: model)
             }

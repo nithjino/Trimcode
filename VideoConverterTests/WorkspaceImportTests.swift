@@ -30,6 +30,29 @@ struct WorkspaceImportTests {
         #expect(workspace.formatChangeNotes.isEmpty)
     }
 
+    /// D52: copied settings reach every selected video; each keeps its own name. D54: applying cuts.
+    @Test func settingsPasteOntoSeveralVideos() async throws {
+        let scratch = try AppTestSupport.Scratch()
+        let probe = ScriptedProbe()
+        let workspace = try await store(scratch, probe: probe)
+        let urls = try ["a.mp4", "b.mp4", "c.mp4"].map(scratch.video)
+        workspace.add(urls)
+        for url in urls { probe.release(url.path(percentEncoded: false)) }
+        await AppTestSupport.eventually { workspace.drafts.count == 3 }
+        let ids = workspace.sources.map(\.id)
+        workspace.changeContainer(ids[0], to: .webm, capabilities: nil)
+        workspace.copySettings(ids[0])
+        workspace.pasteSettings(onto: Array(ids.dropFirst()))
+        #expect(ids.allSatisfy { workspace.draft(for: $0)?.settings.container == .webm })
+        #expect(workspace.draft(for: ids[1])?.settings.outputFileName == "b-converted.webm")
+
+        let parts = [TimeRange(start: .zero, end: .seconds(2))!, TimeRange(start: .seconds(5), end: .seconds(10))!]
+        workspace.keepParts(ids[1], parts, duration: .seconds(10))
+        #expect(workspace.draft(for: ids[1])?.settings.edits.segments == parts)
+        workspace.keepParts(ids[1], [parts[1]], duration: .seconds(10))
+        #expect(workspace.draft(for: ids[1])?.settings.edits.segments == [] && workspace.draft(for: ids[1])?.settings.edits.trim == parts[1])
+    }
+
     @Test func aProbeThatFinishesAfterRemovalInstallsNothing() async throws {
         let scratch = try AppTestSupport.Scratch()
         let probe = ScriptedProbe(honorsCancellation: false)

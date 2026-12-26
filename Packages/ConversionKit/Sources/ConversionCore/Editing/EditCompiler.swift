@@ -142,6 +142,8 @@ public enum EditCompiler {
         if edits.toneMapHDR, video.isHDR {
             filters.append(.toneMapToSDR(hlg: video.dynamicRange == .hdrHLG))
             requiredFilters.formUnion(["zscale", "tonemap"])
+        } else if video.isHDR, video.isMissingHDRTags, video.hasStandardHDRColor {
+            filters.append(.tagHDR(hlg: video.dynamicRange == .hdrHLG))
         }
         switch edits.rangeConversion {
         case .keep:
@@ -240,6 +242,7 @@ public enum EditCompiler {
             if var planned = timeline {
                 compileLayers(edits, frame: aligned, duration: planned.duration, normalizationCount: normalizationCount,
                               fontAttachments: fontAttachments, into: &planned, issues: &issues, requiredFilters: &requiredFilters)
+                if video.isHDR, !edits.toneMapHDR { planned.keepsHDR = true }
                 timeline = planned
                 if planned.nextInput > maximumTimelineInputs {
                     issues.block(.timelineInvalid, "edits",
@@ -296,6 +299,13 @@ public enum EditCompiler {
                 issues.block(.timelineInvalid, "edits.joinedClips[\(index)]",
                              "“\(clip.source.fileName)” is \(other.displaySize.width) × \(other.displaySize.height), not \(video.displaySize.width) × \(video.displaySize.height) like this video, so they can't be joined.",
                              "Remove it, or join only videos of the same size and rotation.")
+            }
+            // One HDR or SDR treatment applies to the whole joined picture (D51).
+            if other.isHDR != video.isHDR || (video.isHDR && other.dynamicRange != video.dynamicRange) || other.lacksUsableBaseLayer
+                || (video.isHDR && other.hasStandardHDRColor != video.hasStandardHDRColor) {
+                issues.block(.timelineInvalid, "edits.joinedClips[\(index)]",
+                             "“\(clip.source.fileName)” is \(other.hdrName ?? "SDR") and this video is \(video.hdrName ?? "SDR"), so joining them would give one of them wrong colors.",
+                             "Remove it, or convert the videos to the same HDR or SDR format first.")
             }
         }
         if edits.subtitles?.mode == .burnIn, !edits.joinedClips.isEmpty {

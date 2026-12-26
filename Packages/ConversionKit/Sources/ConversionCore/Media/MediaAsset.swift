@@ -163,6 +163,9 @@ public struct VideoProperties: Sendable, Hashable, Codable {
     public var colorRange: String?
     public var dynamicRange: DynamicRange
     public var fieldOrder: String?
+    public var dolbyVision: DolbyVision? = nil
+    /// Found in the first frame (`MediaInspector`); `nil` when not looked for or unknown.
+    public var hasHDR10Plus: Bool? = nil
 
     /// Square-pixel size before orientation (width scaled by SAR; height unchanged).
     public var squarePixelSize: (width: Int, height: Int) {
@@ -180,7 +183,7 @@ public struct VideoProperties: Sendable, Hashable, Codable {
         return orientation.swapsDimensions ? (size.height, size.width) : size
     }
 
-    /// PQ or HLG: converted only when tone-mapped to SDR (decision D41).
+    /// PQ or HLG: kept as HDR in 10-bit or tone-mapped to SDR (decisions D41, D51).
     public var isHDR: Bool { dynamicRange == .hdrPQ || dynamicRange == .hdrHLG }
 
     public var isInterlaced: Bool {

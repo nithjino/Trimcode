@@ -52,6 +52,12 @@ final class AppPreferences {
         didSet { defaults?.set(estimatesOutputSize, forKey: "EstimateOutputSize") }
     }
 
+    /// "Create Subtitles from Speech" in the inspector (decision D56). Off by default: it needs a
+    /// large model download, which the person agrees to in Settings.
+    var automaticSubtitles: Bool {
+        didSet { defaults?.set(automaticSubtitles, forKey: "AutomaticSubtitles") }
+    }
+
     /// The low-priority setting, readable from the queue's job factory off the main actor.
     nonisolated let lowPriorityFlag = SendableFlag(true)
 
@@ -115,6 +121,7 @@ final class AppPreferences {
         lowPriorityFlag.value = lowPriority
         notifiesInBackground = defaults?.object(forKey: "NotifyInBackground") as? Bool ?? true
         estimatesOutputSize = defaults?.bool(forKey: "EstimateOutputSize") ?? false
+        automaticSubtitles = defaults?.bool(forKey: "AutomaticSubtitles") ?? false
         let savedInputs = defaults?.object(forKey: "MaximumTimelineInputs") as? Int
         maximumTimelineInputs = Self.clampedInputs(savedInputs ?? EditCompiler.defaultMaximumTimelineInputs)
         concurrentConversions = Self.clampedConcurrency(defaults?.object(forKey: "ConcurrentConversions") as? Int ?? 1)

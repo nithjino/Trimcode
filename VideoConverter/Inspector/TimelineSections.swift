@@ -22,6 +22,7 @@ struct TimelineSections: View, EditRecipeSection {
     var body: some View {
         if video != nil, !copies {
             timeline
+            SuggestedCutsSection(model: model, sourceID: sourceID, asset: asset, edits: edits)
             effects
             fades
             replacement

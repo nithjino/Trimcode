@@ -48,6 +48,14 @@ final class AppModel {
     private(set) var feasibility: FeasibilityReport?
     private(set) var explicitSelection: ToolSelection?
     private(set) var configurationIssue: ToolConfigurationStore.LoadIssue?
+    /// Long helpers the person starts (cuts, quality, speech), one at a time.
+    let helper = HelperTask()
+    /// Filmstrips and cut findings of the videos in the list (`AppModel+Analysis`).
+    var strips: [String: TimelineStrip] = [:]
+    var cutFindings: [String: CutFindings] = [:]
+    let speechModels: SpeechModelStore
+    var speechModel: SpeechModelState = .missing
+    @ObservationIgnored var speechDownload: Task<Void, Never>?
     /// Reopens the workspace window (Dock reopen); set once the window first appears.
     var openWorkspace: (() -> Void)?
 
@@ -78,6 +86,7 @@ final class AppModel {
 
         supportDirectory = options.supportDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) }
             ?? URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "VideoConverter", directoryHint: .isDirectory)
+        speechModels = SpeechModelStore(directory: supportDirectory.appending(path: "Speech Model", directoryHint: .isDirectory))
         preferences = AppPreferences(persistent: options.supportDirectory == nil)
         presetStore = PresetStore(directory: supportDirectory)
         let presets = presetStore.load()
@@ -100,7 +109,11 @@ final class AppModel {
         workspace.sourceRemoved = { [weak self] id in
             self?.analyses[id] = nil
             self?.sizeEstimates[id] = nil
+            self?.strips[id] = nil
+            self?.cutFindings[id] = nil
+            self?.helper.forget(id)
         }
+        if speechModels.isInstalled { speechModel = .installed }
         if let note = presets.note { jobs.addNote(note) }
         applyPreferences()
     }
@@ -114,6 +127,8 @@ final class AppModel {
     /// Quit: the queue stops scheduling and its running attempt is canceled and saved first,
     /// then every other child is stopped and reaped. Launches after this are refused.
     func shutdown() async {
+        cancelSpeechDownload()
+        helper.cancel()
         await jobs.shutdown()
         await runner.shutdown()
     }
@@ -332,19 +347,28 @@ final class AppModel {
         }
     }
 
-    /// Why Convert is unavailable for the selection, or `nil` when it can start.
+    /// Why Convert is unavailable for the selection, or `nil` when it can start. With several
+    /// videos selected, one that is ready is enough (D52); the others are listed with their reasons.
     var convertBlockedReason: String? {
         if !toolsReady { return Planner.toolsNeededMessage }
-        guard let source = workspace.selectedSource else { return "Choose a video to convert." }
+        let selected = workspace.selectedSources
+        guard !selected.isEmpty else { return "Choose a video to convert." }
+        if !jobs.isLoaded { return "Loading the queue…" }
+        if selected.count > 1 { return convertibleCount == 0 ? "None of the selected videos can be converted yet." : nil }
+        return convertBlockedReason(for: selected[0])
+    }
+
+    /// Why one video can't be converted right now, or `nil`.
+    func convertBlockedReason(for source: WorkspaceStore.Source) -> String? {
         switch source.state {
         case .inspecting: return "Wait for “\(source.fileName)” to finish being inspected."
         case .failed: return "This file can't be converted."
-        case .ready: break
+        case .ready: return analysis(for: source.id)?.issues.first(where: \.blocksExport)?.message
         }
-        if !jobs.isLoaded { return "Loading the queue…" }
-        if let blocking = analysis(for: source.id)?.issues.first(where: \.blocksExport) { return blocking.message }
-        return nil
     }
+
+    /// How many of the selected videos are ready to convert.
+    var convertibleCount: Int { workspace.selectedSources.count { convertBlockedReason(for: $0) == nil } }
 
     var canConvert: Bool { convertBlockedReason == nil }
 
@@ -352,25 +376,37 @@ final class AppModel {
     var startsImmediately: Bool { jobs.hasFreeSlot && jobs.queued.isEmpty && !jobs.paused }
 
     /// "Convert" starts right away; "Add to Queue" waits behind other work or a paused queue.
-    var primaryActionTitle: String { startsImmediately ? "Convert" : "Add to Queue" }
+    var primaryActionTitle: String {
+        guard workspace.selectedSources.count > 1 else { return startsImmediately ? "Convert" : "Add to Queue" }
+        let videos = "\(convertibleCount) \(convertibleCount == 1 ? "Video" : "Videos")"
+        return startsImmediately ? "Convert \(videos)" : "Add \(videos) to Queue"
+    }
 
     /// Tooltip for the toolbar and preview Convert buttons.
     var primaryActionHelp: String {
-        convertBlockedReason ?? (startsImmediately ? "Convert the selected video" : "Add the selected video to the queue with its current settings")
+        if let convertBlockedReason { return convertBlockedReason }
+        if workspace.selectedSources.count > 1 { return "Convert every selected video that is ready, each with its own settings" }
+        return startsImmediately ? "Convert the selected video" : "Add the selected video to the queue with its current settings"
     }
 
     /// The components the current FFmpeg lists, when known.
     var capabilities: CapabilitySet? { toolState.snapshot?.capabilitySet }
 
-    /// Freezes the current draft into an immutable job. Later draft edits never change it.
-    func convertSelection() {
-        // The frozen plan gets its own ID here, at enqueue (display plans share one).
-        guard canConvert, let source = workspace.selectedSource, let asset = source.asset, let draft = workspace.draft(for: source.id),
-              case .planned(let plan) = Planner.plan(draft, in: context(for: asset), planID: UUID().uuidString) else { return }
+    /// Freezes each selected draft that is ready into an immutable job. Later draft edits never
+    /// change it. Returns how many were added.
+    @discardableResult
+    func convertSelection() -> Int {
+        guard canConvert else { return 0 }
+        let added = workspace.selectedSources.compactMap { source -> QueueJob? in
+            // The frozen plan gets its own ID here, at enqueue (display plans share one).
+            guard let asset = source.asset, let draft = workspace.draft(for: source.id),
+                  case .planned(let plan) = Planner.plan(draft, in: context(for: asset), planID: UUID().uuidString) else { return nil }
+            return QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: try? source.url.bookmarkData())
+        }
         let startsNow = startsImmediately
-        let job = QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: try? source.url.bookmarkData())
-        jobs.enqueue(job)
-        if startsNow { workspace.selection = .job(job.id) }
+        jobs.enqueue(added)
+        if startsNow, workspace.selection != nil, let job = added.first { workspace.selection = .job(job.id) }
+        return added.count
     }
 
     // MARK: Queue recovery (M6)

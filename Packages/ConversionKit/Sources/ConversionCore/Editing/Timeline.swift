@@ -57,6 +57,8 @@ public struct TimelinePlan: Sendable, Hashable, Codable {
     public var joined: [JoinedClip] = []
     /// Nominal source frame duration used to locate the first reversed frame.
     public var sourceFrameDuration: MediaTime?
+    /// HDR kept as HDR (D51): `overlay` works in 10-bit instead of its 8-bit default.
+    public var keepsHDR: Bool?
 
     /// Inputs read into the concat: the segments, then the joined videos.
     public var readInputs: Int { segments.count + joined.count }
@@ -272,7 +274,7 @@ public enum TimelineGraph {
                     chains.append("[bc\(index)]crop=\(blur.width):\(blur.height):\(cropX):\(cropY),boxblur=\(blur.radius):1[bb\(index)]")
                     let x = position(blur.x, keys: blur.keyframes, axis: \.x, limit: "main_w-overlay_w")
                     let y = position(blur.y, keys: blur.keyframes, axis: \.y, limit: "main_h-overlay_h")
-                    let overlay = "overlay=x=\(x):y=\(y)" + enable(blur.interval)
+                    let overlay = "overlay=x=\(x):y=\(y)" + (timeline.keepsHDR == true ? ":format=yuv420p10" : "") + enable(blur.interval)
                     chains.append("[bk\(index)][bb\(index)]" + overlay + "[bl\(index)]")
                     below = "[bl\(index)]"
                 }

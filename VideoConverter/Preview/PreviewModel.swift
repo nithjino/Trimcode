@@ -195,6 +195,24 @@ final class PreviewModel {
         return editedTime
     }
 
+    /// The source time to mark on the timeline strip; follows playback.
+    func stripPlayhead(edits: CompiledEdits?) -> MediaTime? {
+        if mode == .source, let observedPlayback, observedPlayback.player === playheadPlayer { return observedPlayback.time }
+        return playheadSourceTime(edits: edits)
+    }
+
+    /// Moves the playhead to a source time in whichever mode is shown.
+    func seek(toSource time: MediaTime, edits: CompiledEdits?) {
+        if mode == .source || cropEditing {
+            seekSource(to: time)
+            if let player = playheadPlayer { observedPlayback = (player, time) }
+        } else if let edits {
+            closeSample()
+            let edited = PreviewArguments.editedTime(forSource: time, edits: edits)
+            editedTime = PreviewArguments.isWithinOutput(edited, edits: edits) ? edited : .zero
+        }
+    }
+
     private func seekSource(to time: MediaTime) {
         sourceTime = time
         guard let player, let target = Self.sourceSeekTarget(time, current: player.currentTime(),
@@ -529,12 +547,12 @@ final class PreviewModel {
 
     static func hdrSampleBlockedReason(listed: Bool?, status: HardwareStatus?) -> String? {
         guard let listed else {
-            return "Trimcode couldn't verify Apple's HEVC encoder. Check FFmpeg in Settings or turn on Tone Map HDR to SDR."
+            return "Trimcode couldn't verify Apple's HEVC encoder. Check FFmpeg in Settings or choose Convert to SDR."
         }
         return switch listed ? status : .unusable(reason: "") {
         case .usable?: nil
         case .unchecked?, nil: "Checking Apple's HEVC encoder, which HDR samples need…"
-        case .unusable?: "HDR samples need Apple's HEVC hardware encoder, which isn't available. Turn on Tone Map HDR to SDR to play a sample."
+        case .unusable?: "HDR samples need Apple's HEVC hardware encoder, which isn't available. Choose Convert to SDR to play a sample."
         }
     }
 

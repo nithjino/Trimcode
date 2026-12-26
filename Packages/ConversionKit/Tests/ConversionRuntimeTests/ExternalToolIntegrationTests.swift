@@ -111,9 +111,9 @@ struct ExternalToolIntegrationTests {
         let probe = try await runner.run(ProcessRequest(
             executable: URL(filePath: selection.ffprobePath),
             arguments: ["-v", "error", "-show_format", "-show_streams", "-of", "json", "file:" + output],
-            timeout: .seconds(10)
+            timeout: .seconds(30) // The suites run in parallel with encodes; 10 s was too short under that load.
         ))
-        #expect(probe.succeeded)
+        #expect(probe.succeeded, "stopped: \(String(describing: probe.stopReason)), stderr: \(text(probe.standardError))")
         #expect(text(probe.standardOutput).contains("\"codec_name\": \"h264\""))
     }
 }

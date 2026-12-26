@@ -32,6 +32,16 @@ struct AppPreferencesTests {
         #expect(AppPreferences(defaults: defaults).maximumTimelineInputs == EditCompiler.timelineInputRange.lowerBound)
     }
 
+    /// D56: nothing is downloaded or offered until the person turns it on.
+    @Test func automaticSubtitlesAreOffUntilChosen() {
+        let (defaults, name) = suite()
+        defer { defaults.removePersistentDomain(forName: name) }
+        let preferences = AppPreferences(defaults: defaults)
+        #expect(!preferences.automaticSubtitles)
+        preferences.automaticSubtitles = true
+        #expect(AppPreferences(defaults: defaults).automaticSubtitles)
+    }
+
     /// D38: half the performance cores and one per 4 GiB of memory, between 1 and 4.
     @Test func concurrencyCapFollowsCoresAndMemory() {
         let gib: UInt64 = 1 << 30

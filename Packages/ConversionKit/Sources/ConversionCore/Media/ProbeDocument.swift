@@ -99,12 +99,16 @@ public struct ProbeDocument: Decodable, Sendable {
         public var displayMatrix: String?
         /// Counter-clockwise degrees, as FFprobe reports it.
         public var rotation: Double?
+        public var dolbyVisionProfile: Int?
+        public var dolbyVisionCompatibilityID: Int?
 
         public init(from decoder: any Decoder) throws {
             let c = try decoder.container(keyedBy: AnyKey.self)
             type = c.text("side_data_type")
             displayMatrix = c.text("displaymatrix")
             rotation = c.number("rotation")
+            dolbyVisionProfile = c.integer("dv_profile")
+            dolbyVisionCompatibilityID = c.integer("dv_bl_signal_compatibility_id")
         }
     }
 

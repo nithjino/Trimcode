@@ -49,7 +49,7 @@ public enum SizeEstimate {
         return windows(duration: duration, fromStart: plan.timeline != nil)
     }
 
-    static func windows(duration: MediaTime, fromStart: Bool) -> [TimeRange] {
+    static func windows(duration: MediaTime, fromStart: Bool, sampleSeconds: Int64 = sampleSeconds) -> [TimeRange] {
         let total = Int64(duration.seconds * 1000)
         let length = sampleSeconds * 1000
         let ms = { (value: Int64) in MediaTime(value: value, timescale: 1000)! }

@@ -224,9 +224,11 @@ struct InspectorView: View {
                         }
                     }
                 }
-                // Shown only for HDR sources, which can't be converted without it (D41).
-                if settings.selectedVideo(in: asset)?.video.isHDR == true {
-                    ToneMapRow(isOn: binding(\.edits.toneMapHDR, in: settings, undoName: "Tone Map HDR"))
+                // Shown only for HDR and Dolby Vision sources (D51).
+                if let video = settings.selectedVideo(in: asset)?.video, video.hdrName != nil {
+                    HDRRows(video: video, settings: settings, toneMap: binding(\.edits.toneMapHDR, in: settings, undoName: "Dynamic Range")) {
+                        model.workspace.changeVideoEncoder(sourceID, to: $0)
+                    }
                 }
                 Picker("Codec", selection: Binding(
                     get: { settings.video.encoder },
@@ -250,6 +252,15 @@ struct InspectorView: View {
                 }
                 if let profile {
                     rateControls(profile, settings: settings, plan: plan)
+                    // Only codecs with a fine quality scale (D55).
+                    if QualitySearch(encoder: profile.encoder) != nil {
+                        HelperControls(model: model, sourceID: sourceID, kind: .quality, identifier: "findQualityButton",
+                                       title: "Find Smallest Size That Looks the Same",
+                                       blocked: model.qualitySearchBlockedReason(plan)) {
+                            if let plan { model.findQuality(sourceID, plan: plan) }
+                        }
+                        .help("Encodes short samples at several qualities, compares each with the original, and sets the smallest that still looks the same. Can take a few minutes.")
+                    }
                     if profile.speeds.count > 1 {
                         Picker("Speed", selection: binding(\.video.speed, in: settings, undoName: "Speed")) {
                             ForEach(profile.speeds, id: \.value) { Text($0.label).tag($0.value) }
@@ -582,19 +593,46 @@ struct SavePresetSheet: View {
     }
 }
 
-/// The Tone Map HDR to SDR toggle (D41), with a note when the window's screen can't show HDR
-/// (D42): there macOS adapts HDR to the screen, so only a tone-mapped Edited preview is exact.
-private struct ToneMapRow: View {
-    let isOn: Binding<Bool>
-    @State private var screenShowsHDR = ToneMapRow.screenShowsHDR
+/// What an HDR source is and what this conversion makes of it (D51), with a note when the
+/// window's screen can't show HDR (D42): there macOS adapts HDR to the screen, so only an
+/// Edited preview converted to SDR is exact.
+private struct HDRRows: View {
+    let video: VideoProperties
+    let settings: ConversionDraft.Settings
+    let toneMap: Binding<Bool>
+    let changeEncoder: (EncoderID) -> Void
+    @State private var screenShowsHDR = HDRRows.screenShowsHDR
 
     var body: some View {
+        let copies = settings.video.encoder == .copy
+        let choosesOutput = video.isHDR && !copies && !video.lacksUsableBaseLayer
+        let codecKeepsHDR = ProfileRegistry.videoEncoders[settings.video.encoder]?.hdrPixelFormat != nil
         Group {
-            Toggle("Tone Map HDR to SDR", isOn: isOn)
-                .help("This video is HDR. Tone mapping turns its brightness and colors into standard dynamic range (BT.709) so it looks right on any screen; on an HDR screen it is less bright than the original.")
-                .accessibilityIdentifier("toneMapHDRToggle")
-            if !screenShowsHDR {
-                Text("This screen can't show HDR, so the Source preview is an approximation. With tone mapping on, the Edited preview shows exactly how the converted video will look.")
+            LabeledContent("Source", value: video.hdrName ?? "SDR")
+                .accessibilityIdentifier("hdrSourceLabel")
+            if choosesOutput {
+                Picker("Dynamic Range", selection: toneMap) {
+                    Text("Keep HDR").tag(false)
+                    Text("Convert to SDR").tag(true)
+                }
+                .help("Keep HDR saves 10-bit HDR and needs HEVC, AV1, VP9, or ProRes. Convert to SDR remaps brightness and colors (tone mapping) for screens and apps without HDR.")
+                .accessibilityIdentifier("hdrOutputPicker")
+            }
+            if choosesOutput, !settings.edits.toneMapHDR, !codecKeepsHDR {
+                if let encoder = HDRPolicy.encoder(keepingHDRIn: settings.container),
+                   let name = ProfileRegistry.videoEncoders[encoder]?.codec.displayName {
+                    Text("The chosen codec can't store HDR.").secondaryNote(wraps: true)
+                    Button("Use \(name) to Keep HDR") { changeEncoder(encoder) }
+                        .accessibilityIdentifier("keepHDRCodecButton")
+                } else {
+                    Text("This format can't store HDR. Choose MP4, MOV, MKV, or WebM, or Convert to SDR.").secondaryNote(wraps: true)
+                }
+            } else if let outcome = HDRPolicy.outcome(video, settings: settings) {
+                Text(outcome).secondaryNote(wraps: true)
+                    .accessibilityIdentifier("hdrOutcomeNote")
+            }
+            if video.isHDR, !screenShowsHDR {
+                Text("This screen can't show HDR, so HDR previews are an approximation. With Convert to SDR, the Edited preview shows exactly how the converted video will look.")
                     .secondaryNote(wraps: true)
                     .accessibilityIdentifier("sdrScreenNote")
             }

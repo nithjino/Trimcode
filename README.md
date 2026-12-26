@@ -15,8 +15,8 @@ you already have, and it never bundles, downloads or installs its own copy.
 |---|---|
 | ![A blur box over a bird on the Edited preview, with its size and strength in the inspector](images/2.png) | ![An image overlay in the corner of the Edited preview, shown for part of the video](images/3.png) |
 | Blur part of the picture, and drag the box into place. | Add an image for the whole video or part of it. |
-| ![An HDR source previewed with Tone Map HDR to SDR turned on](images/4.png) | ![File Info for an HDR source while another conversion encodes in the queue](images/5.png) |
-| Tone map HDR to SDR, shown only for HDR sources. | Inspect a file while another one converts. |
+| ![An HDR source previewed with tone mapping to SDR turned on](images/4.png) | ![File Info for an HDR source while another conversion encodes in the queue](images/5.png) |
+| Keep HDR or convert it to SDR, with a clear note when a format can't be kept. | Inspect a file while another one converts. |
 | ![A completed conversion in History with Open, Reveal in Finder, Copy File and Share buttons](images/6.png) | |
 | Open, reveal, copy or share the finished file. | |
 
@@ -40,14 +40,22 @@ Big Buck Bunny © Blender Foundation, [peach.blender.org](https://peach.blender.
 Converting:
 
 - MP4, MOV, WebM and MKV, with H.264, HEVC, AV1, VP8, VP9 or ProRes video and
-  AAC, Opus, Vorbis, FLAC or PCM audio
+  AAC, Opus, Vorbis, FLAC or PCM audio. AV1 works in MP4, WebM and MKV, and
+  is encoded on the CPU, so it needs no special hardware.
 - Animated GIFs, and sound-only exports as M4A, MP3 or FLAC
 - Quality, average bitrate or target file size, or copy the streams without
   re-encoding
+- HDR10 and HLG kept as 10-bit HDR, or converted to SDR
+- Several videos at once, with settings you can copy between them
+- Find the smallest file that still looks the same, measured with VMAF
 - Presets to start from, a resolution menu and an optional file size estimate
 
 Editing:
 
+- A timeline with pictures and sound, and suggested cuts at silence, black
+  parts and scene changes
+- Subtitles from speech, made offline on your Mac. This is off until you turn
+  it on in Settings and agree to a one-time 575 MB model download.
 - Trim one or several ranges, crop, resize, rotate, change speed or reverse
 - Blur regions, captions, image overlays and burned-in subtitles. Drag blurs
   and images into place on the preview, and add position keys so they

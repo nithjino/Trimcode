@@ -72,6 +72,9 @@ final class WorkspaceStore {
         return sources.first { $0.id == id }
     }
 
+    /// Every selected source, in sidebar order (D52).
+    var selectedSources: [Source] { sources.filter { selectedItems.contains(.source($0.id)) } }
+
     func source(_ id: String) -> Source? { sources.first { $0.id == id } }
 
     // MARK: Import
@@ -348,6 +351,15 @@ final class WorkspaceStore {
         }
     }
 
+    /// Keeps only these ranges of the source (suggested cuts, D54): one is a trim, several are segments.
+    func keepParts(_ sourceID: String, _ ranges: [TimeRange], duration: MediaTime) {
+        guard let first = ranges.first else { return }
+        setEdits(sourceID, undoName: "Apply Suggested Cuts") { edits in
+            edits.segments = ranges.count > 1 ? ranges : []
+            edits.trim = ranges.count > 1 || (first.start == .zero && first.end == duration) ? nil : first
+        }
+    }
+
     /// The selected sources to join (D34): the first in file-name order (dashcam names are
     /// timestamps) and the others as its joined videos, or `nil` unless every selected source is
     /// an inspected video with a known length.
@@ -364,6 +376,25 @@ final class WorkspaceStore {
         guard let join = selectedJoin else { return }
         setEdits(join.first, undoName: "Join Videos") { $0.joinedClips += join.clips }
         selection = .source(join.first)
+    }
+
+    // MARK: Copy and paste settings (D52)
+
+    private(set) var copiedSettings: FormatChanges.CopiedSettings?
+
+    func copySettings(_ sourceID: String) {
+        guard let asset = source(sourceID)?.asset, let draft = drafts[sourceID] else { return }
+        copiedSettings = FormatChanges.CopiedSettings(settings: draft.settings, asset: asset)
+    }
+
+    /// Pastes onto every given source; made in one event, so ⌘Z undoes them together.
+    func pasteSettings(onto sourceIDs: [String]) {
+        guard let copiedSettings else { return }
+        for id in sourceIDs {
+            guard let asset = source(id)?.asset else { continue }
+            editDraft(id, undoName: "Paste Settings") { $0 = FormatChanges.paste(copiedSettings, onto: $0, asset: asset) }
+            formatChangeNotes[id] = []
+        }
     }
 
     func resetEdits(_ sourceID: String) {

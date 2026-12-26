@@ -35,6 +35,10 @@ struct SourceDetailView: View {
             previewArea(compiled: compiled, stillKey: stillKey)
                 .frame(maxWidth: .infinity, maxHeight: .infinity)
             if let draft {
+                if let duration = asset.duration, duration.isPositive, video != nil {
+                    TimelineStripView(model: model, sourceID: sourceID, asset: asset, duration: duration, edits: draft.settings.edits,
+                                      compiled: compiled, video: video, preview: preview)
+                }
                 if draft.settings.edits.segments.isEmpty {
                     TrimBar(model: model, sourceID: sourceID, asset: asset, draft: draft, video: video,
                             issues: analysis?.issues.under(EditIssueFields.trim) ?? [], preview: preview)
@@ -552,13 +556,13 @@ struct TrimBar: View {
     }
 
     /// End must follow start; a range covering the whole known video is no trim.
-    private static func store(_ range: TimeRange?, model: AppModel, sourceID: String, asset: MediaAsset) {
+    static func store(_ range: TimeRange?, model: AppModel, sourceID: String, asset: MediaAsset, coalescing: Bool = false) {
         guard let range else {
             NSSound.beep()
             return
         }
         let whole = range.start == .zero && asset.duration.map { range.end == $0 } == true
-        model.workspace.setTrim(sourceID, whole ? nil : range)
+        model.workspace.setTrim(sourceID, whole ? nil : range, coalescing: coalescing)
     }
 }
 
