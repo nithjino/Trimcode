@@ -187,17 +187,17 @@ public struct OmittedStream: Sendable, Hashable, Codable {
 /// A frozen, immutable snapshot of what will be executed (specification sections 7.2, 9.2).
 /// It holds values only: no reference to the draft, so later draft edits cannot change it.
 public struct ConversionPlan: Sendable, Hashable, Codable, Identifiable {
-    public let id: String
+    public fileprivate(set) var id: String
     public let draftRevision: Int
     public let sourceAssetID: String
-    public let source: SourceIdentity
+    public fileprivate(set) var source: SourceIdentity
     public let toolchain: ToolchainFingerprint
     /// The preset the settings match exactly, or `nil` for custom settings.
     public let presetID: PresetID?
-    public let container: ContainerProfile
+    public internal(set) var container: ContainerProfile
     /// `nil` for audio-only formats (D36): the picture is left out.
-    public let video: PlannedVideo?
-    public let audio: PlannedAudio?
+    public internal(set) var video: PlannedVideo?
+    public internal(set) var audio: PlannedAudio?
     public let omitted: [OmittedStream]
     /// The edits as requested (for display) and the source range read (`nil` = whole source).
     public let edits: EditRecipe
@@ -206,7 +206,7 @@ public struct ConversionPlan: Sendable, Hashable, Codable, Identifiable {
     /// simple single-range path.
     public let timeline: TimelinePlan?
     /// A soft subtitle track, or `nil` (burned-in subtitles are part of the timeline).
-    public let subtitle: PlannedSubtitle?
+    public internal(set) var subtitle: PlannedSubtitle?
     /// Requested name with the canonical extension; the final name is reserved per attempt.
     public let outputDirectory: String
     public let outputFileName: String
@@ -233,20 +233,18 @@ extension ConversionPlan {
     /// A different or modified file needs reinspection and a new plan instead.
     public func relocated(to identity: SourceIdentity) -> ConversionPlan? {
         guard identity.sameFile(as: source) else { return nil }
-        return ConversionPlan(id: id, draftRevision: draftRevision, sourceAssetID: sourceAssetID, source: identity,
-                              toolchain: toolchain, presetID: presetID, container: container, video: video, audio: audio,
-                              omitted: omitted, edits: edits, trim: trim, timeline: timeline, subtitle: subtitle, outputDirectory: outputDirectory,
-                              outputFileName: outputFileName, title: title, creationTime: creationTime, expected: expected, notes: notes)
+        var plan = self
+        plan.source = identity
+        return plan
     }
 
     /// The same target-size plan with a smaller budget ("Retry Smaller" after an oversize
     /// result, M7). A new plan ID: it is a different encode, and retries never reuse statistics.
     public func retargeted(_ budget: SizeBudget, planID: String) -> ConversionPlan? {
-        guard var video = self.video, video.budget != nil, budget.targetBytes == video.budget?.targetBytes else { return nil }
-        video.budget = budget
-        return ConversionPlan(id: planID, draftRevision: draftRevision, sourceAssetID: sourceAssetID, source: source,
-                              toolchain: toolchain, presetID: presetID, container: container, video: video, audio: audio,
-                              omitted: omitted, edits: edits, trim: trim, timeline: timeline, subtitle: subtitle, outputDirectory: outputDirectory,
-                              outputFileName: outputFileName, title: title, creationTime: creationTime, expected: expected, notes: notes)
+        guard let current = video?.budget, budget.targetBytes == current.targetBytes else { return nil }
+        var plan = self
+        plan.id = planID
+        plan.video?.budget = budget
+        return plan
     }
 }

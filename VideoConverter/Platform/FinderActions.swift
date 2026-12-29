@@ -4,17 +4,30 @@ import AppKit
 @MainActor
 enum FinderActions {
     static func open(_ path: String) {
+        guard isThere(path) else { return }
         NSWorkspace.shared.open(URL(filePath: path))
     }
 
     static func reveal(_ path: String) {
+        guard isThere(path) else { return }
         NSWorkspace.shared.activateFileViewerSelecting([URL(filePath: path)])
     }
 
     /// Puts the file itself on the pasteboard, so pasting into Messages or a chat attaches it.
     static func copy(_ path: String) {
+        guard isThere(path) else { return }
         NSPasteboard.general.clearContents()
         NSPasteboard.general.writeObjects([URL(filePath: path) as NSURL])
+    }
+
+    /// Says so when the file was moved or deleted since it was saved.
+    private static func isThere(_ path: String) -> Bool {
+        if FileManager.default.fileExists(atPath: path) { return true }
+        let alert = NSAlert()
+        alert.messageText = "“\((path as NSString).lastPathComponent)” can't be found."
+        alert.informativeText = "It was moved, renamed, or deleted. It was saved at \(path)."
+        alert.runModal()
+        return false
     }
 
     static func copyText(_ text: String) {

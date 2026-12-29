@@ -14,6 +14,8 @@ struct InspectorView: View {
     let sourceID: String
     @State private var savingPreset = false
     @State private var presetName = ""
+    /// Why nothing can be saved on the destination's disk (D59).
+    @State private var destinationProblem: String?
     /// Settings, or the read-only File Info for the selected source (D21); kept per window.
     @SceneStorage("inspectorPane") private var pane: Pane = .settings
 
@@ -90,10 +92,10 @@ struct InspectorView: View {
         .formStyle(.grouped)
     }
 
-    private func presetRow(_ preset: Preset, unavailable: Bool) -> some View {
-        Text(unavailable ? "\(preset.name) (unavailable)" : preset.name)
+    private func presetRow(_ preset: Preset) -> some View {
+        Text(model.menuTitle(preset))
             .tag(Optional(preset.id))
-            .disabled(unavailable)
+            .disabled(model.unavailableReason(preset) != nil)
     }
 
     /// `undoName` registers the change for ⌘Z; text fields pass `nil` and keep their own typing undo.
@@ -135,22 +137,16 @@ struct InspectorView: View {
     @ViewBuilder
     private func outputSection(_ settings: ConversionDraft.Settings) -> some View {
         let currentPreset = model.matchingPreset(settings)
-        // Why each built-in preset can't be used here, worked out once per evaluation.
-        let unavailable = PresetRegistry.builtIn.reduce(into: [PresetID: String]()) { reasons, preset in
-            reasons[preset.id] = PresetRegistry.unavailableReason(preset, capabilities: capabilities, hardware: model.hardware)
-        }
+        let unavailable = PresetRegistry.builtIn.filter { model.unavailableReason($0) != nil }
         CollapsibleSection("Output") {
             Picker("Preset", selection: Binding<PresetID?>(
                 get: { currentPreset?.id },
                 set: { id in if let preset = id.flatMap(model.preset) { model.workspace.applyPreset(sourceID, preset) } }
             )) {
-                ForEach(PresetRegistry.builtIn) { presetRow($0, unavailable: unavailable[$0.id] != nil) }
+                ForEach(PresetRegistry.builtIn) { presetRow($0) }
                 if !model.customPresets.isEmpty {
                     Divider()
-                    ForEach(model.customPresets) { preset in
-                        presetRow(preset, unavailable: PresetRegistry.unavailableReason(preset, capabilities: capabilities,
-                                                                                        hardware: model.hardware) != nil)
-                    }
+                    ForEach(model.customPresets) { presetRow($0) }
                 }
                 if currentPreset == nil {
                     Text("Custom").tag(PresetID?.none)
@@ -163,8 +159,8 @@ struct InspectorView: View {
                 .help("Save this format and its encoding settings to use for other videos")
             if !unavailable.isEmpty {
                 DisclosureGroup("Unavailable presets") {
-                    ForEach(PresetRegistry.builtIn.filter { unavailable[$0.id] != nil }) { preset in
-                        Text("\(preset.name): \(unavailable[preset.id] ?? "")").secondaryNote()
+                    ForEach(unavailable) { preset in
+                        Text("\(preset.name): \(model.unavailableReason(preset) ?? "")").secondaryNote()
                     }
                 }
             }
@@ -197,6 +193,16 @@ struct InspectorView: View {
                         }
                     }
                 }
+            }
+            .task(id: settings.outputDirectory) {
+                destinationProblem = nil
+                let problem = await model.outputArea.volumeProblem(settings.outputDirectory)
+                if !Task.isCancelled { destinationProblem = problem }
+            }
+            if let destinationProblem {
+                Label("\(destinationProblem) Choose a folder on this Mac, then copy the file.", systemImage: "exclamationmark.triangle")
+                    .fixedSize(horizontal: false, vertical: true)
+                    .accessibilityIdentifier("destinationProblem")
             }
         }
     }
@@ -295,7 +301,7 @@ struct InspectorView: View {
                     switch mode {
                     case .quality: $0.video.rateControl = .quality(profile.defaultQuality ?? 0)
                     case .averageBitrate: $0.video.rateControl = .averageBitrate(bitsPerSecond: profile.defaultBitrate)
-                    case .targetSize: $0.video.rateControl = .targetSize(bytes: 25 * TargetSizeBudget.bytesPerMiB)
+                    case .targetSize: $0.video.rateControl = .targetSize(bytes: TargetSizeBudget.bytes(underMegabytes: 25))
                     }
                 }
             }
@@ -374,12 +380,10 @@ struct InspectorView: View {
                     }
                     Text("MiB").foregroundStyle(.secondary)
                     Menu {
-                        ForEach([10, 25, 50, 100], id: \.self) { megabytes in
+                        ForEach([Int64(10), 25, 50, 100], id: \.self) { megabytes in
                             Button("\(megabytes) MB") {
-                                // Sharing limits are decimal MB; round down to whole MiB to stay under them.
-                                let mebibytes = Int64(megabytes) * 1_000_000 / TargetSizeBudget.bytesPerMiB
                                 model.workspace.editDraft(sourceID, undoName: "Target Size") {
-                                    $0.video.rateControl = .targetSize(bytes: mebibytes * TargetSizeBudget.bytesPerMiB)
+                                    $0.video.rateControl = .targetSize(bytes: TargetSizeBudget.bytes(underMegabytes: megabytes))
                                 }
                             }
                         }

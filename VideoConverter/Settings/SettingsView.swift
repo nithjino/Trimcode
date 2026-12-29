@@ -38,7 +38,9 @@ struct GeneralSettingsView: View {
                     get: { preferences.defaultPresetID },
                     set: { preferences.defaultPresetID = $0; model.applyPreferences() }
                 )) {
-                    ForEach(model.allPresets) { preset in Text(preset.name).tag(preset.id) }
+                    ForEach(model.allPresets) { preset in
+                        Text(model.menuTitle(preset)).tag(preset.id).disabled(model.unavailableReason(preset) != nil)
+                    }
                 }
                 .accessibilityIdentifier("defaultPresetPicker")
                 Picker("Save converted videos", selection: Binding(

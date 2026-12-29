@@ -172,7 +172,16 @@ public enum FormatChanges {
             settings = changeAudioEncoder(settings, to: replacement).settings
             changes.append("\(profile.displayName) can't hold \(before) audio, so the audio codec is now \(ProfileRegistry.audioEncoders[replacement]?.displayName ?? replacement.rawValue).")
         }
+        changes += burnInUnsupportedSubtitles(&settings)
         return Result(settings: settings, changes: changes)
+    }
+
+    /// Switches a subtitle track to Burn In when the format can't hold one; returns the note to show.
+    public static func burnInUnsupportedSubtitles(_ settings: inout ConversionDraft.Settings) -> [String] {
+        guard settings.edits.subtitles?.mode == .softTrack, SubtitleChoice.defaultMode(for: settings.container) == .burnIn else { return [] }
+        settings.edits.subtitles?.mode = .burnIn
+        let name = ProfileRegistry.containers[settings.container]?.displayName ?? settings.container.rawValue
+        return ["\(name) can't hold a subtitle track, so the subtitles are now burned into the picture."]
     }
 
     /// Switches video encoder, keeping rate control and speed only when the new encoder supports them.

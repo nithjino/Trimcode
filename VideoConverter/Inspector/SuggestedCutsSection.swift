@@ -114,8 +114,8 @@ struct HelperControls: View {
                 Button("Cancel") { helper.cancel() }.accessibilityIdentifier(identifier + "Cancel")
             }
         } else {
-            let reason = blocked ?? (!model.toolsReady ? Planner.toolsNeededMessage
-                                     : helper.running != nil ? "Wait for the other task to finish, or cancel it: \(helper.detail)" : nil)
+            let reason = blocked ?? model.toolsBlockedReason
+                ?? (helper.running != nil ? "Wait for the other task to finish, or cancel it: \(helper.detail)" : nil)
             Button(title, action: start)
                 .disabled(reason != nil)
                 .help(reason ?? "")

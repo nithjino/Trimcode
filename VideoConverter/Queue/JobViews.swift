@@ -91,7 +91,8 @@ enum JobSummary {
     static func remainingText(_ seconds: Double) -> String {
         if seconds < 60 { return "less than a minute left" }
         let minutes = Int((seconds / 60).rounded())
-        return "about \(minutes) min left"
+        guard minutes >= 60 else { return "about \(minutes) min left" }
+        return "about \(minutes / 60) hr" + (minutes % 60 == 0 ? "" : " \(minutes % 60) min") + " left"
     }
 }
 
@@ -162,6 +163,21 @@ struct ActivityBar: View {
         } message: { _ in
             Text("The unfinished file will be removed. Your original video is not affected.")
         }
+        .confirmationDialog(discardTitle, isPresented: Binding(
+            get: { jobs.pendingDiscard != nil },
+            set: { if !$0 { jobs.pendingDiscard = nil } }
+        ), presenting: jobs.pendingDiscard) { discard in
+            Button(discard.retries ? "Delete and Retry" : "Delete", role: .destructive) { jobs.discardHeld(discard) }
+            Button("Keep", role: .cancel) {}
+        } message: { _ in
+            Text("It is larger than the target size and hasn't been saved. To save it, choose Save Larger File in its details. Your original video is not affected.")
+        }
+    }
+
+    private var discardTitle: String {
+        let ids = model.jobs.pendingDiscard?.jobIDs ?? []
+        guard ids.count == 1, let job = model.jobs.job(ids[0]) else { return "Delete \(ids.count) converted files?" }
+        return "Delete the converted file “\(job.plan.outputFileName)”?"
     }
 
     private var cancelTitle: String {
@@ -302,10 +318,10 @@ struct JobDetailView: View {
             Section(stage.title) {
                 let status = jobs.progress[job.id]
                 if stage == .encoding, let fraction = status?.estimate.fraction {
-                    ProgressView(value: fraction) { Text(JobSummary.long(job, status: status, stalled: jobs.stalled[job.id])) }
+                    ProgressView(value: fraction) { Text(JobSummary.long(job, status: status, stalled: jobs.stalled[job.id], pass: jobs.passes[job.id])) }
                         .accessibilityLabel("Conversion progress")
                 } else {
-                    ProgressView { Text(JobSummary.long(job, status: status, stalled: jobs.stalled[job.id])) }
+                    ProgressView { Text(JobSummary.long(job, status: status, stalled: jobs.stalled[job.id], pass: jobs.passes[job.id])) }
                 }
                 Button("Cancel Conversion") { jobs.requestCancellation([job]) }
             }
@@ -357,9 +373,9 @@ struct JobDetailView: View {
                         .disabled(working)
                         .accessibilityIdentifier("saveLargerButton")
                         Button("Retry Smaller") { model.retrySmaller(job.id) }
-                            .help("Converts again at a lower bitrate based on the \(TargetSizeBudget.describe(held.bytes)) result")
+                            .help("Converts again at a lower bitrate based on the \(TargetSizeBudget.describe(held.bytes)) result, and deletes that result")
                             .accessibilityIdentifier("retrySmallerButton")
-                        Button("Discard") { jobs.remove(job.id) }
+                        Button("Discard") { jobs.discardHeld(.init(jobIDs: [job.id], retries: false)) }
                     }
                 }
                 HStack {

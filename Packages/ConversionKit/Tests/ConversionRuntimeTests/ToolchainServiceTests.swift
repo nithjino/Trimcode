@@ -64,8 +64,11 @@ struct ToolchainServiceTests {
         let scratch = try Scratch()
         try scratch.fakeFFmpeg("bin/ffmpeg", version: "9.0.2", garbageListings: true)
         try scratch.fakeFFmpeg("bin/ffprobe", kind: .ffprobe, version: "9.0.2")
-        let snapshot = await service(known: [scratch.path("bin")]).refresh()
+        let service = service(known: [scratch.path("bin")])
+        let snapshot = await service.refresh()
         #expect(snapshot.isReady)
+        _ = await service.refresh()
+        #expect(await service.capabilityCollections == 2, "Check Again tries a failed listing again")
         guard case .unavailable(let reason)? = snapshot.capabilities else {
             Issue.record("expected unavailable capabilities, got \(String(describing: snapshot.capabilities))"); return
         }

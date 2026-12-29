@@ -104,7 +104,33 @@ struct OutputAreaTests {
         #expect(try String(contentsOfFile: dir + "/video.mp4", encoding: .utf8) == "someone else's file")
         #expect(try String(contentsOfFile: publication.path, encoding: .utf8) == "converted")
         area.release(publication.reservation)
-        #expect(area.reservationCount == 0)
+        // Neither the lost name nor the published one is still held.
+        for name in ["video.mp4", "video-2.mp4"] {
+            try FileManager.default.removeItem(atPath: dir + "/" + name)
+            #expect(try area.reserve(directory: dir, fileName: "video.mp4", attemptID: name).fileName == name)
+        }
+    }
+
+    /// exFAT is local and writable but has no exclusive rename: it must be refused before encoding, not after.
+    @Test func aDriveWithoutExclusiveRenameIsRefused() async throws {
+        let scratch = try Scratch()
+        let image = scratch.path("exfat.dmg")
+        let mount = scratch.path("Mount")
+        try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: false)
+        let hdiutil = URL(filePath: "/usr/bin/hdiutil")
+        let runner = ProcessRunner()
+        let create = try await runner.run(ProcessRequest(executable: hdiutil, arguments: ["create", "-size", "8m", "-fs", "ExFAT", "-volname", "VCEXFAT",
+                                                                                          "-layout", "MBRSPUD", image], timeout: .seconds(60)))
+        try #require(create.succeeded, "hdiutil create: \(create.standardErrorText)")
+        let attach = try await runner.run(ProcessRequest(executable: hdiutil, arguments: ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, image],
+                                                         timeout: .seconds(60)))
+        try #require(attach.succeeded, "hdiutil attach: \(attach.standardErrorText)")
+        defer { _ = try? Process.run(hdiutil, arguments: ["detach", "-force", mount]).waitUntilExit() }
+        #expect(throws: OutputAreaError.unsupportedVolume(path: mount)) {
+            try area.reserve(directory: mount, fileName: "a.mp4", attemptID: "a")
+        }
+        #expect(await area.volumeProblem(mount) != nil)
+        #expect(await area.volumeProblem(scratch.directory) == nil)
     }
 
     @Test func userNumberedNamesAreNotReinterpreted() throws {

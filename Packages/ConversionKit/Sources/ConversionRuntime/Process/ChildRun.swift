@@ -8,7 +8,8 @@ extension ProcessRunner {
     public var childRun: ChildRun {
         { [self] request in
             do {
-                return .success(try await run(request))
+                let result = try await run(request)
+                return result.stopReason == .canceled ? nil : .success(result)
             } catch let error as ProcessLaunchError {
                 return .failure(error)
             } catch {

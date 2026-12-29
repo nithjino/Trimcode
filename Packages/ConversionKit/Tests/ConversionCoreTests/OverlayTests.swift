@@ -202,6 +202,31 @@ struct OverlayTests {
         #expect(uprightGraph.hasPrefix("[0:0]transpose=") && uprightGraph.contains(",subtitles=filename=subtitles.ass[s0]"), "\(uprightGraph)")
     }
 
+    /// GIF can't hold a subtitle track: subtitles are burned in, visibly, and never dropped.
+    @Test func gifBurnsSubtitlesIn() throws {
+        let media = try subtitled()
+        let track = SubtitleChoice(source: .embedded(streamIndex: 2, codecName: "subrip"), mode: .softTrack)
+        #expect(ProfileRegistry.orderedContainers.filter { SubtitleChoice.defaultMode(for: $0.id) == .burnIn }.map(\.id) == [.gif])
+
+        var settings = ConversionDraft.make(for: media, outputDirectory: "/Users/test/Movies").settings
+        settings.edits.subtitles = track
+        let changed = FormatChanges.changeContainer(settings, to: .gif)
+        #expect(changed.settings.edits.subtitles == SubtitleChoice(source: track.source, mode: .burnIn))
+        #expect(changed.changes.contains { $0.contains("burned into the picture") })
+        #expect(FormatChanges.changeContainer(settings, to: .matroska).settings.edits.subtitles == track)
+
+        var withLibass = try ffmpeg9Capabilities()
+        withLibass.filters.insert("subtitles")
+        let gif = try planned(try plan(media, preset: PresetRegistry.gif, capabilities: withLibass) { $0.edits.subtitles = changed.settings.edits.subtitles })
+        #expect(graph(try arguments(gif)).contains("subtitles=filename=subtitles.srt"))
+        // Settings that skipped the change are refused, and the advice fits the format.
+        #expect(blockingCodes(try plan(media, preset: PresetRegistry.gif, capabilities: withLibass) { $0.edits.subtitles = track }) == [.subtitleInvalid])
+        guard case .blocked(let issues) = try plan(media, preset: PresetRegistry.gif, { $0.edits.subtitles = changed.settings.edits.subtitles }) else {
+            Issue.record("burn-in without libass is refused"); return
+        }
+        #expect(issues.map(\.code) == [.libassMissing] && issues[0].recovery?.contains("Choose Subtitle Track") == false)
+    }
+
     @Test func captionsAndOverlaysAreLayersWithNoUserText() throws {
         let media = try subtitled()
         let hostileImage = "/Users/test/-logo 'quoted' [x]; 50% #,=.png"

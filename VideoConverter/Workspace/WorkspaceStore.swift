@@ -17,6 +17,8 @@ final class WorkspaceStore {
         let id: String
         let url: URL
         var state: State
+        /// The edits the draft started with or was last converted with: nothing newer is lost by quitting.
+        var convertedEdits: EditRecipe?
 
         var fileName: String { url.lastPathComponent }
         var asset: MediaAsset? {
@@ -56,10 +58,7 @@ final class WorkspaceStore {
     /// At most two concurrent probes (specification section 10).
     private let probes = AsyncLimiter(limit: 2)
     /// One inspection per source; removing the source cancels it (code review R05).
-    @ObservationIgnored private var imports: [String: Task<Void, Never>] = [:]
-
-    /// Sources still being inspected (tests and diagnostics).
-    var pendingImportCount: Int { imports.count }
+    @ObservationIgnored private(set) var imports: [String: Task<Void, Never>] = [:]
 
     /// - Parameter probe: tests substitute a scripted inspection; the app uses `MediaInspector`.
     init(runner: ProcessRunner, toolchain: ToolchainService, probe: Probe? = nil) {
@@ -77,53 +76,102 @@ final class WorkspaceStore {
 
     func source(_ id: String) -> Source? { sources.first { $0.id == id } }
 
+    private func source(at url: URL) -> Source? {
+        let path = url.standardizedFileURL.path(percentEncoded: false)
+        return sources.first { $0.url.path(percentEncoded: false) == path }
+    }
+
     // MARK: Import
 
-    /// Adds local files and inspects them. Directories and duplicates are ignored here;
-    /// inspection explains anything else that cannot be used.
+    /// Adds local files, inspects them, and selects the first. A file already in the list is
+    /// selected instead, and inspected again if it failed before. Inspection explains anything
+    /// that cannot be used.
     func add(_ urls: [URL]) {
-        var firstAdded: String?
-        for url in urls where url.isFileURL {
-            let path = url.standardizedFileURL.path(percentEncoded: false)
-            guard !sources.contains(where: { $0.url.standardizedFileURL.path(percentEncoded: false) == path }) else { continue }
-            let id = UUID().uuidString
-            sources.append(Source(id: id, url: url.standardizedFileURL, state: .inspecting))
-            logger?.record(.workspace, "Added \(url.lastPathComponent)", details: path)
-            firstAdded = firstAdded ?? id
-            imports[id] = Task {
-                await inspect(id: id, path: path)
-                imports[id] = nil
+        var first: String?
+        for url in urls.lazy.filter(\.isFileURL).map(\.standardizedFileURL) {
+            if let existing = source(at: url) {
+                first = first ?? existing.id
+                if case .failed = existing.state {
+                    update(existing.id) { $0.state = .inspecting }
+                    startInspection(existing)
+                }
+                continue
             }
+            let source = Source(id: UUID().uuidString, url: url, state: .inspecting)
+            sources.append(source)
+            logger?.record(.workspace, "Added \(source.fileName)", details: url.path(percentEncoded: false))
+            first = first ?? source.id
+            startInspection(source)
         }
-        if let firstAdded { selection = .source(firstAdded) }
+        if let first { selection = .source(first) }
+    }
+
+    private func startInspection(_ source: Source) {
+        imports[source.id] = Task {
+            await inspect(id: source.id, path: source.url.path(percentEncoded: false))
+            // Canceled means removed: a restored source may already have a new inspection here.
+            if !Task.isCancelled { imports[source.id] = nil }
+        }
     }
 
     /// Selects the source at `url` (adding it if needed). A newly added source's draft starts
     /// from `settings`; an existing draft is replaced by them as one undoable edit.
     func open(_ url: URL, settings: ConversionDraft.Settings?) {
-        let path = url.standardizedFileURL.path(percentEncoded: false)
-        if let existing = sources.first(where: { $0.url.standardizedFileURL.path(percentEncoded: false) == path }) {
-            selection = .source(existing.id)
-            if let settings, drafts[existing.id] != nil {
+        if let settings {
+            if let existing = source(at: url), drafts[existing.id] != nil {
                 editDraft(existing.id, undoName: "Settings from Conversion") { $0 = settings }
+            } else {
+                pendingSettings[url.standardizedFileURL.path(percentEncoded: false)] = settings
             }
-            return
         }
-        if let settings { pendingSettings[path] = settings }
         add([url])
     }
 
-    /// Removes the source and everything kept for it. A queued or running inspection is
-    /// canceled (its FFprobe is stopped) and can no longer install a draft.
+    /// Removes the source and everything kept for it; ⌘Z puts it back with its edits (D60). A
+    /// queued or running inspection is canceled (its FFprobe is stopped) and can no longer
+    /// install a draft.
     func remove(_ id: String) {
-        if let source = source(id) { logger?.record(.workspace, "Removed \(source.url.lastPathComponent) from the list") }
+        guard let index = sources.firstIndex(where: { $0.id == id }) else { return }
+        let source = sources.remove(at: index)
+        logger?.record(.workspace, "Removed \(source.fileName) from the list")
         imports.removeValue(forKey: id)?.cancel()
-        if let path = source(id)?.url.path(percentEncoded: false) { pendingSettings.removeValue(forKey: path) }
-        sources.removeAll { $0.id == id }
-        drafts.removeValue(forKey: id)
+        pendingSettings.removeValue(forKey: source.url.path(percentEncoded: false))
+        let draft = drafts.removeValue(forKey: id)
         formatChangeNotes.removeValue(forKey: id)
         sourceRemoved?(id)
         if selectedItems.remove(.source(id)) != nil, selectedItems.isEmpty { selection = sources.first.map { .source($0.id) } }
+        lastUndo = nil
+        undoManager?.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.putBack(source, draft: draft, at: index) }
+        }
+        undoManager?.setActionName("Remove from List")
+    }
+
+    /// Undoes `remove`. Keeps the ID, so earlier edits can still be undone too.
+    private func putBack(_ source: Source, draft: ConversionDraft?, at index: Int) {
+        // Added again meanwhile: that row gets the edits back.
+        guard self.source(at: source.url) == nil else { return open(source.url, settings: draft?.settings) }
+        sources.insert(source, at: min(index, sources.count))
+        drafts[source.id] = draft
+        selection = .source(source.id)
+        if case .inspecting = source.state { startInspection(source) } // Its inspection was canceled.
+        undoManager?.registerUndo(withTarget: self) { store in
+            MainActor.assumeIsolated { store.remove(source.id) }
+        }
+        undoManager?.setActionName("Remove from List")
+    }
+
+    /// Videos whose current edits are in no conversion; drafts live in memory only, so quitting loses them.
+    var unconvertedCount: Int {
+        sources.count { source in
+            guard let edits = drafts[source.id]?.settings.edits else { return false }
+            return !edits.isEmpty && edits != source.convertedEdits
+        }
+    }
+
+    /// The draft's edits are now saved in a queued conversion.
+    func markConverted(_ id: String) {
+        update(id) { $0.convertedEdits = drafts[id]?.settings.edits }
     }
 
     /// The real inspection: FFprobe through the app's runner (stopped when the task is canceled).
@@ -161,6 +209,7 @@ final class WorkspaceStore {
                 } else {
                     drafts[id] = ConversionDraft.make(for: asset, preset: defaultPreset, outputDirectory: defaultDestination)
                 }
+                markConverted(id)
             }
         case .failure(let error):
             logger?.record(.workspace, "Could not inspect \((path as NSString).lastPathComponent): \(error.summary)", details: path, isError: true)
@@ -228,6 +277,7 @@ final class WorkspaceStore {
     /// Undo/redo: restoring is itself an edit, so its inverse is registered for redo.
     private func restore(_ sourceID: String, _ settings: ConversionDraft.Settings, undoName: String) {
         lastUndo = nil
+        formatChangeNotes[sourceID] = nil // They described the change being undone.
         editDraft(sourceID, undoName: undoName) { $0 = settings }
     }
 
@@ -235,8 +285,12 @@ final class WorkspaceStore {
     private(set) var formatChangeNotes: [String: [String]] = [:]
 
     func applyPreset(_ sourceID: String, _ preset: Preset) {
-        editDraft(sourceID, undoName: "Preset") { $0 = FormatChanges.apply(preset, to: $0) }
-        formatChangeNotes[sourceID] = []
+        var notes: [String] = []
+        editDraft(sourceID, undoName: "Preset") {
+            $0 = FormatChanges.apply(preset, to: $0)
+            notes = FormatChanges.burnInUnsupportedSubtitles(&$0)
+        }
+        formatChangeNotes[sourceID] = notes
     }
 
     func changeContainer(_ sourceID: String, to container: ContainerID, capabilities: CapabilitySet?) {
@@ -392,8 +446,12 @@ final class WorkspaceStore {
         guard let copiedSettings else { return }
         for id in sourceIDs {
             guard let asset = source(id)?.asset else { continue }
-            editDraft(id, undoName: "Paste Settings") { $0 = FormatChanges.paste(copiedSettings, onto: $0, asset: asset) }
-            formatChangeNotes[id] = []
+            var notes: [String] = []
+            editDraft(id, undoName: "Paste Settings") {
+                $0 = FormatChanges.paste(copiedSettings, onto: $0, asset: asset)
+                notes = FormatChanges.burnInUnsupportedSubtitles(&$0)
+            }
+            formatChangeNotes[id] = notes
         }
     }
 

@@ -32,6 +32,14 @@ final class JobController {
     /// The activity log (Window › Show Logs); tests leave it unset.
     @ObservationIgnored var logger: LogSink?
     var pendingCancellation: [CancellationTarget]?
+    /// Asked before a command that would delete a held larger-than-target result (D60).
+    var pendingDiscard: HeldDiscard?
+
+    struct HeldDiscard {
+        var jobIDs: [String]
+        /// Retry the job after deleting its file, instead of removing it from the list.
+        let retries: Bool
+    }
 
     struct CancellationTarget {
         let jobID: String
@@ -85,7 +93,10 @@ final class JobController {
     /// One task, so a batch keeps its order.
     func enqueue(_ added: [QueueJob]) {
         // Shown at once (as waiting); the queue's next update replaces the whole list.
-        for job in added where self.job(job.id) == nil { jobs.append(job) }
+        for job in added where self.job(job.id) == nil {
+            jobs.append(job)
+            log(job, isNew: true)
+        }
         Task { for job in added { await queue.enqueue(job) } }
     }
 
@@ -110,8 +121,31 @@ final class JobController {
         }
     }
 
-    func remove(_ id: String) { Task { await queue.remove(id) } }
-    func retry(_ id: String) { Task { await queue.retry(id) } }
+    /// Several held jobs removed at once are asked about together.
+    func remove(_ id: String) {
+        guard job(id)?.heldOutput == nil else {
+            pendingDiscard = HeldDiscard(jobIDs: (pendingDiscard?.jobIDs ?? []) + [id], retries: false)
+            return
+        }
+        Task { await queue.remove(id) }
+    }
+
+    func retry(_ id: String) {
+        guard job(id)?.heldOutput == nil else {
+            pendingDiscard = HeldDiscard(jobIDs: [id], retries: true)
+            return
+        }
+        Task { await queue.retry(id) }
+    }
+
+    func discardHeld(_ discard: HeldDiscard) {
+        Task {
+            for id in discard.jobIDs {
+                if discard.retries { await queue.retry(id) } else { await queue.remove(id) }
+            }
+        }
+    }
+
     func setPaused(_ paused: Bool) { Task { await queue.setPaused(paused) } }
     func clearHistory() { Task { await queue.clearHistory() } }
 
@@ -167,13 +201,16 @@ final class JobController {
                 self.paused = paused
                 pauseReason = reason
                 for job in jobs where before[job.id] != job.state {
-                    log(job, isNew: before[job.id] == nil)
                     if !job.isRunning {
                         progress[job.id] = nil
                         stalled[job.id] = nil
                         passes[job.id] = nil
                     }
-                    if before[job.id] != nil || job.isRunning { announce(job) }
+                    // Jobs restored at launch arrive in the state they already had: not news.
+                    if before[job.id] != nil || job.isRunning {
+                        log(job, isNew: false)
+                        announce(job)
+                    }
                 }
             case .progress(let id, let status):
                 progress[id] = status

@@ -166,7 +166,7 @@ public enum ProbeNormalizer {
         if asset.videoStreams.isEmpty {
             notes.append(ValidationIssue(.noVideoStream, .error, field: "source.video",
                                          message: "This file has no video to convert.",
-                                         recovery: "Choose a video file. Audio-only export is not available in this version."))
+                                         recovery: "Choose a file that has video."))
         }
         if asset.duration == nil {
             notes.append(ValidationIssue(.durationUnknown, .info, field: "source.duration",

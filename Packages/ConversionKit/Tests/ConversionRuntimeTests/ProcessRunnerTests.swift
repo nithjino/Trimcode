@@ -223,10 +223,22 @@ struct ProcessRunnerTests {
         let result = await handle.result()
         #expect(result.escalation == .kill && result.termination == .signaled(SIGKILL))
         #expect(await processIsGone(result.processID))
-        #expect(runner.liveProcessIDs.isEmpty && runner.isShutDown)
+        #expect(runner.liveProcessIDs.isEmpty)
         #expect(throws: ProcessLaunchError.self) {
             try runner.launch(ProcessRequest(executable: URL(filePath: "/bin/echo"), arguments: ["late"]))
         }
+    }
+
+    /// A helper that ends cleanly on interrupt is still canceled: its partial result is never a success.
+    @Test func aCanceledChildRunHasNoResult() async throws {
+        let scratch = try Scratch()
+        let polite = try scratch.script("polite", "trap 'exit 0' INT TERM\ntouch '\(scratch.path("ready"))'\nwhile :; do sleep 0.05; done")
+        let run = runner.childRun
+        let task = Task { await run(ProcessRequest(executable: URL(filePath: polite), arguments: [])) }
+        let deadline = ContinuousClock.now + .seconds(5)
+        while !FileManager.default.fileExists(atPath: scratch.path("ready")), ContinuousClock.now < deadline { try await Task.sleep(for: .milliseconds(20)) }
+        task.cancel()
+        #expect(await task.value == nil)
     }
 
     @Test func cancelIsIdempotentAndIgnoredAfterExit() async throws {

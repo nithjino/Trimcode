@@ -507,14 +507,15 @@ public final class ConversionJob: Sendable, Identifiable {
     }
 
     private func destinationFailure(_ error: any Error, _ diagnostics: JobDiagnostics) -> JobOutcome {
-        switch error as? OutputAreaError {
+        let areaError = error as? OutputAreaError
+        return switch areaError {
         case .directoryMissing?:
             failure(.destinationMissing, "The destination folder no longer exists.", "Choose another destination.", diagnostics)
         case .directoryNotWritable?:
             failure(.destinationNotWritable, "Trimcode can't save files in the destination folder.",
                     "Choose a folder you can write to.", diagnostics)
         case .unsupportedVolume?:
-            failure(.destinationUnsupported, "The destination is not on a local disk.",
+            failure(.destinationUnsupported, areaError?.errorDescription ?? "",
                     "Export to a folder on this Mac, then copy the file.", diagnostics)
         case .insufficientSpace(let available)?:
             failure(.insufficientSpace,

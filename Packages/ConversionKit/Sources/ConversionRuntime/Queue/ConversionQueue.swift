@@ -136,7 +136,8 @@ public actor ConversionQueue {
         commit()
     }
 
-    /// Removes a job that is not running. Its files (sources and outputs) are never touched.
+    /// Removes a job that is not running. Its source and saved output are never touched; a held
+    /// oversize result is deleted, so callers ask first.
     public func remove(_ id: String) {
         guard running[id] == nil else { return }
         if let job = jobs.first(where: { $0.id == id }) { discardHeld(job) }
@@ -144,10 +145,9 @@ public actor ConversionQueue {
         commit()
     }
 
-    /// Removes all completed, failed, and canceled jobs.
+    /// Removes all completed, failed, and canceled jobs, except those still holding a result.
     public func clearHistory() {
-        jobs.filter(\.isFinished).forEach(discardHeld)
-        jobs.removeAll(where: \.isFinished)
+        jobs.removeAll(where: \.isClearable)
         commit()
     }
 
@@ -294,7 +294,7 @@ public actor ConversionQueue {
 
     /// Removes a job's held oversize result (only the attempt's own files) and its journal.
     private func discardHeld(_ job: QueueJob) {
-        guard case .failed(let failure) = job.state, let held = failure.held else { return }
+        guard let held = job.heldOutput else { return }
         OutputArea.removeStaging(held.stagingDirectory, ownedFiles: [held.path])
         journals?.remove(held.attemptID)
     }
@@ -328,7 +328,6 @@ public actor ConversionQueue {
     }
 
     public var hasActiveJob: Bool { !running.isEmpty }
-    public var isStopping: Bool { stopping }
 
     // MARK: Scheduling
 
@@ -420,9 +419,8 @@ public actor ConversionQueue {
     }
 
     private func pruneHistory() {
-        let finished = jobs.filter(\.isFinished).sorted { ($0.finished ?? $0.added) > ($1.finished ?? $1.added) }
+        let finished = jobs.filter(\.isClearable).sorted { ($0.finished ?? $0.added) > ($1.finished ?? $1.added) }
         guard finished.count > historyLimit else { return }
-        finished.dropFirst(historyLimit).forEach(discardHeld)
         let dropped = Set(finished.dropFirst(historyLimit).map(\.id))
         jobs.removeAll { dropped.contains($0.id) }
     }

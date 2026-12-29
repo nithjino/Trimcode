@@ -96,8 +96,6 @@ public final class ProcessRunner: Sendable {
         cancelAll()
         await waitForAll()
     }
-
-    public var isShutDown: Bool { live.withLock { $0.closed } }
 }
 
 /// What a `ProcessRunner` reports to its observer. Called on the launching thread or the

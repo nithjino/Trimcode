@@ -251,8 +251,7 @@ struct QueueTests {
         await queue.shutdown()
         await queue.setPaused(false)
         try await Task.sleep(for: .milliseconds(100))
-        let stopping = await queue.isStopping
-        #expect(factory.attempts.isEmpty && stopping)
+        #expect(factory.attempts.isEmpty, "nothing starts after shutdown")
     }
 
     // MARK: Durability (code review R02)
@@ -323,6 +322,36 @@ struct QueueTests {
         await eventually { await queue.snapshot.jobs.allSatisfy(\.isFinished) && factory.attempts.count == 4 }
         let names = await queue.snapshot.jobs.map(\.plan.outputFileName)
         #expect(names == ["3.mp4", "4.mp4"], "the two most recent finished jobs are kept")
+    }
+
+    /// D60: a held oversize result waits for a decision; only removing or retrying its job deletes it.
+    @Test func historyNeverDropsAHeldResult() async throws {
+        let scratch = try Scratch()
+        let staging = scratch.path(OutputArea.stagingPrefix + "held")
+        try FileManager.default.createDirectory(atPath: staging, withIntermediateDirectories: false)
+        let file = staging + "/output.mp4"
+        try Data("larger".utf8).write(to: URL(filePath: file))
+        let factory = AttemptFactory(holds: false) { plan, attemptID, canceled in
+            guard plan.outputFileName == "held.mp4" else { return AttemptFactory.complete(plan, attemptID, canceled) }
+            guard case .failed(var failure) = AttemptFactory.failing(.oversize)(plan, attemptID, canceled) else { fatalError("failing always fails") }
+            failure.held = HeldOutput(attemptID: attemptID, stagingDirectory: staging, path: file, bytes: 6, targetBytes: 1)
+            return .failed(failure)
+        }
+        let (queue, source) = try setup(scratch, factory: factory, historyLimit: 1)
+        await queue.start()
+        let held = try QueueFixtures.job(source: source, destination: scratch.directory, name: "held.mp4")
+        await queue.enqueue(held)
+        for name in ["1.mp4", "2.mp4"] {
+            await queue.enqueue(try QueueFixtures.job(source: source, destination: scratch.directory, name: name))
+        }
+        await eventually { await queue.snapshot.jobs.allSatisfy(\.isFinished) && factory.attempts.count == 3 }
+        #expect(await queue.snapshot.jobs.map(\.plan.outputFileName) == ["held.mp4", "2.mp4"], "pruning keeps it beyond the limit")
+        await queue.clearHistory()
+        #expect(await queue.snapshot.jobs.map(\.id) == [held.id])
+        #expect(FileManager.default.fileExists(atPath: file))
+        await queue.remove(held.id)
+        #expect(await queue.snapshot.jobs.isEmpty)
+        #expect(!FileManager.default.fileExists(atPath: staging))
     }
 
     // MARK: Persistence

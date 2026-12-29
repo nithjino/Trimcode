@@ -14,6 +14,7 @@ struct VideoConverterApp: App {
             WorkspaceView(model: model)
                 .task {
                     await model.jobs.start(maximumRunning: model.preferences.concurrentConversions) // Saved queue and recovery first: local files only.
+                    guard model.toolState.snapshot == nil else { return } // The window was reopened: launch work is done.
                     await model.checkTools()
                     model.workspace.add(model.options.importPaths.map { URL(filePath: $0) })
                     await EvidenceWriter.writeRequestedEvidence(model: model)
@@ -78,7 +79,17 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
         return true
     }
 
+    /// Open With in Finder, and files dropped on the Dock icon (D60).
+    func application(_ application: NSApplication, open urls: [URL]) {
+        model.workspace.add(urls)
+        // After this event: when the app is launched by the file, its commands and window come later.
+        Task { model.openWorkspace?() }
+    }
+
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
+        // Verification launches quit without this question.
+        let edited = model.options.supportDirectory == nil ? model.workspace.unconvertedCount : 0
+        let editsNote = "\(edited == 1 ? "One video has" : "\(edited) videos have") edits you haven't converted. Quitting discards them."
         if let active = model.jobs.active {
             let alert = NSAlert()
             let others = model.jobs.running.count - 1
@@ -86,10 +97,22 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
                                             : "“\(active.plan.outputFileName)” is still converting."
             alert.informativeText = "If you quit now, conversions in progress stop and their unfinished files are removed. Your original videos are not affected."
                 + (model.jobs.queued.isEmpty ? "" : " Waiting conversions are kept for next time.")
+                + (edited == 0 ? "" : " " + editsNote)
             alert.addButton(withTitle: "Keep Converting")
             alert.addButton(withTitle: others > 0 ? "Cancel Conversions and Quit" : "Cancel Conversion and Quit")
             alert.alertStyle = .warning
             guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
+        } else if edited > 0 {
+            let alert = NSAlert()
+            alert.messageText = "Quit without converting your edits?"
+            alert.informativeText = editsNote
+            alert.addButton(withTitle: "Keep Editing")
+            alert.addButton(withTitle: "Quit")
+            alert.alertStyle = .warning
+            guard alert.runModal() == .alertSecondButtonReturn else {
+                model.openWorkspace?()
+                return .terminateCancel
+            }
         }
         // Both paths drain every owned child (an attempt that started after the check above,
         // previews, probes) so none outlives the app or loses its stop escalation.
@@ -103,6 +126,7 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
 
 struct AppCommands: Commands {
     let model: AppModel
+    @Environment(\.openWindow) private var openWindow
 
     /// The confirmation shows in the workspace, which may be closed while conversions run.
     private func requestCancellation(_ jobs: [QueueJob]) {
@@ -115,6 +139,8 @@ struct AppCommands: Commands {
     }
 
     var body: some Commands {
+        // Set here too, so a launch that starts without a window can still open it.
+        let _ = model.openWorkspace = { openWindow(id: "workspace") }
         // The workspace can be closed while conversions continue; this brings it back without the
         // Dock (keyboard and VoiceOver users; section 4.3).
         CommandGroup(before: .windowList) {
@@ -123,7 +149,10 @@ struct AppCommands: Commands {
             Divider()
         }
         CommandGroup(replacing: .newItem) {
-            Button("Add Videos…") { model.workspace.isImporting = true }
+            Button("Add Videos…") {
+                model.openWorkspace?() // The open panel belongs to the workspace, which may be closed.
+                model.workspace.isImporting = true
+            }
                 .keyboardShortcut("o")
             Button("Join Selected Videos") { model.workspace.joinSelected() }
                 .keyboardShortcut("j")
@@ -142,7 +171,7 @@ struct AppCommands: Commands {
             // Pause stops starting the next conversion; it never suspends the running one.
             Button(model.jobs.paused ? "Resume Queue" : "Pause Queue") { model.jobs.setPaused(!model.jobs.paused) }
             Button("Clear History") { model.jobs.clearHistory() }
-                .disabled(model.jobs.history.isEmpty)
+                .disabled(!model.jobs.jobs.contains(where: \.isClearable))
             Divider()
             Button("Copy Settings") { editSelection { model.workspace.copySettings($0) } }
                 .keyboardShortcut("c", modifiers: [.command, .option])

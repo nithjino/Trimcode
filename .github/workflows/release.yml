@@ -66,6 +66,10 @@ jobs:
             CURRENT_PROJECT_VERSION="${GITHUB_RUN_NUMBER}" \
             build | tee "$RUNNER_TEMP/xcodebuild.log"
 
+      # Unit tests only: the FFmpeg tests skip themselves here.
+      - name: Test
+        run: VC_DEVELOPER_DIR="$(xcode-select -p)" ./scripts/test-unit.sh
+
       - name: Verify app bundle
         run: |
           app="$DERIVED_DATA/Build/Products/Release/Trimcode.app"
@@ -93,7 +97,9 @@ jobs:
         uses: actions/upload-artifact@v4
         with:
           name: xcodebuild-log
-          path: ${{ runner.temp }}/xcodebuild.log
+          path: |
+            ${{ runner.temp }}/xcodebuild.log
+            artifacts/unit/*.log
           if-no-files-found: ignore
 
       - name: Publish GitHub release

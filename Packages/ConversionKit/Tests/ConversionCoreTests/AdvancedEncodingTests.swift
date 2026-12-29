@@ -195,6 +195,10 @@ struct AdvancedEncodingTests {
         #expect(FormatChanges.changeContainer(kept, to: .webm).settings.video.encoder == .copy)
     }
 
+    @Test func sharingLimitsRoundDownToWholeMiB() {
+        #expect([10, 25, 50, 100].map { TargetSizeBudget.bytes(underMegabytes: $0) / TargetSizeBudget.bytesPerMiB } == [9, 23, 47, 95])
+    }
+
     @Test func verificationAcceptsCopiedGeometryOnlyWhenPromised() throws {
         let anamorphic = try asset("anamorphic-sar")
         let copy = try planned(try outcome("anamorphic-sar") { $0.video = .init(encoder: .copy, rateControl: .copy, speed: "default") })

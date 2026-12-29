@@ -27,9 +27,10 @@ struct BatchView: View {
             HStack {
                 Menu("Apply Preset") {
                     ForEach(model.allPresets) { preset in
-                        Button(preset.name) {
+                        Button(model.menuTitle(preset)) {
                             for source in sources where source.asset != nil { workspace.applyPreset(source.id, preset) }
                         }
+                        .disabled(model.unavailableReason(preset) != nil)
                     }
                 }
                 .fixedSize()

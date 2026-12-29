@@ -51,13 +51,21 @@ public struct QueueJob: Sendable, Hashable, Codable, Identifiable {
         if case .running = state { true } else { false }
     }
 
-    /// Completed, failed, or canceled: history that may be pruned.
+    /// Completed, failed, or canceled.
     public var isFinished: Bool {
         switch state {
         case .completed, .failed, .canceled: true
         case .queued, .running, .interrupted: false
         }
     }
+
+    /// A finished result larger than its target, kept until the person decides (M7).
+    public var heldOutput: HeldOutput? {
+        if case .failed(let failure) = state { failure.held } else { nil }
+    }
+
+    /// History that may be cleared or pruned without asking: nothing is waiting for a decision (D60).
+    public var isClearable: Bool { isFinished && heldOutput == nil }
 
     mutating func replace(plan: ConversionPlan, asset: MediaAsset) {
         self.plan = plan

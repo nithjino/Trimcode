@@ -6,12 +6,20 @@ import Synchronization
 public enum OutputAreaError: Error, Sendable, Hashable {
     case directoryMissing(path: String)
     case directoryNotWritable(path: String)
-    /// The destination is not a local volume whose publication semantics were established.
+    /// The destination is not a local volume that can rename without replacing (D07): a network
+    /// share, or an exFAT or FAT drive.
     case unsupportedVolume(path: String)
     case insufficientSpace(availableBytes: Int64)
     case stagingFailed(code: Int32)
     case publicationFailed(code: Int32)
     case noFreeName
+}
+
+extension OutputAreaError: LocalizedError {
+    public var errorDescription: String? {
+        guard case .unsupportedVolume = self else { return nil }
+        return "Trimcode can't save safely to this disk. Network folders and drives formatted as exFAT or FAT can't guarantee that an existing file is never replaced."
+    }
 }
 
 /// Reserves destination names, owns per-attempt staging directories, and publishes verified
@@ -60,8 +68,6 @@ public final class OutputArea: Sendable {
             if reservations[key] == reservation.attemptID { reservations.removeValue(forKey: key) }
         }
     }
-
-    public var reservationCount: Int { reserved.withLock { $0.count } }
 
     // MARK: Staging
 
@@ -152,11 +158,23 @@ public final class OutputArea: Sendable {
         while resolved.count > 1 && resolved.hasSuffix("/") { resolved.removeLast() } // Never build "dir//name".
         guard FileStatus(path: resolved)?.isDirectory == true else { throw .directoryMissing(path: directory) }
         guard access(resolved, W_OK | X_OK) == 0 else { throw .directoryNotWritable(path: directory) }
-        let values = try? URL(filePath: resolved).resourceValues(forKeys: [.volumeIsLocalKey, .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
-        if values?.volumeIsLocal == false { throw .unsupportedVolume(path: directory) }
+        let values = try? URL(filePath: resolved).resourceValues(forKeys: [.volumeIsLocalKey, .volumeSupportsExclusiveRenamingKey,
+                                                                              .volumeAvailableCapacityForImportantUsageKey, .volumeAvailableCapacityKey])
+        if values?.volumeIsLocal == false || values?.volumeSupportsExclusiveRenaming == false { throw .unsupportedVolume(path: directory) }
         let available = values?.volumeAvailableCapacityForImportantUsage ?? values?.volumeAvailableCapacity.map(Int64.init)
         if let available, available < minimumFreeBytes { throw .insufficientSpace(availableBytes: available) }
         return resolved
+    }
+
+    /// Why nothing can be saved on `directory`'s disk (D59), or `nil`. The export checks again.
+    /// Async, so it runs off the main actor: a network volume can answer slowly.
+    public func volumeProblem(_ directory: String) async -> String? {
+        do throws(OutputAreaError) {
+            _ = try validatedDirectory(directory)
+            return nil
+        } catch {
+            return error.errorDescription
+        }
     }
 
     static func exists(_ path: String) -> Bool {

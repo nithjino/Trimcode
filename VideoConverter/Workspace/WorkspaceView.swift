@@ -155,6 +155,7 @@ struct SidebarView: View {
                     if job.isFinished {
                         Divider()
                         Button("Clear History") { model.jobs.clearHistory() }
+                            .disabled(!model.jobs.jobs.contains(where: \.isClearable))
                     }
                 }
             case .recovery:

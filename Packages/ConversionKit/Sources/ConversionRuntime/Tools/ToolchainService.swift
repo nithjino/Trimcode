@@ -86,7 +86,7 @@ public actor ToolchainService {
         let fingerprint = report.fingerprint
         var capabilities: CapabilityInventoryStatus?
         if let fingerprint, let ffmpeg = report.ffmpeg.resolved {
-            if let previous = snapshot, previous.fingerprint == fingerprint, let cached = previous.capabilities {
+            if let previous = snapshot, previous.fingerprint == fingerprint, let cached = previous.capabilities, cached.capabilities != nil {
                 capabilities = cached
             } else {
                 capabilityCollections += 1

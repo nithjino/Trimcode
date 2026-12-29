@@ -626,7 +626,7 @@ final class PreviewModel {
 
     /// Why Save Frame is unavailable now, or `nil`.
     func saveFrameBlockedReason(model: AppModel) -> String? {
-        if !model.toolsReady { return Planner.toolsNeededMessage }
+        if let reason = model.toolsBlockedReason { return reason }
         if savedFrame == .saving { return "A frame is being saved." }
         if layerDrag != nil { return "Finish dragging first." }
         if mode == .edited, !cropEditing, let reason = editedUnavailableReason(model: model) { return reason }
@@ -657,7 +657,7 @@ final class PreviewModel {
                 savedFrame = .saved(path: path)
                 model.logger.record(.workspace, "Saved frame \(path)")
             } catch {
-                savedFrame = .failed("The frame could not be saved to “\(OutputNaming.fileName(ofPath: directory))”.")
+                savedFrame = .failed((error as? OutputAreaError)?.errorDescription ?? "The frame could not be saved to “\(OutputNaming.fileName(ofPath: directory))”.")
             }
         case .failure(.canceled):
             savedFrame = .failed("Saving the frame was interrupted. Try again.")

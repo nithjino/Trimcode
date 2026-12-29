@@ -56,8 +56,12 @@ struct SourceDetailView: View {
                     .accessibilityIdentifier("segmentsSummary")
                 }
             }
-            HStack {
-                Spacer()
+            HStack(spacing: 12) {
+                Spacer(minLength: 0)
+                if let reason = model.convertBlockedReason {
+                    Text(reason).secondaryNote(wraps: true).multilineTextAlignment(.trailing)
+                        .accessibilityIdentifier("convertBlockedReason")
+                }
                 // Same action as the toolbar button, placed where editing ends.
                 Button { model.convertSelection() } label: {
                     Text(model.primaryActionTitle).frame(minWidth: actionButtonLabelWidth)

@@ -31,6 +31,11 @@ public enum TargetSizeBudget {
     public static let reserveFraction = 0.03
     public static let bytesPerMiB: Int64 = 1 << 20
 
+    /// The largest whole-MiB size that stays under a sharing limit, which is in decimal MB.
+    public static func bytes(underMegabytes megabytes: Int64) -> Int64 {
+        megabytes * 1_000_000 / bytesPerMiB * bytesPerMiB
+    }
+
     public enum Failure: Sendable, Hashable, Error {
         case durationUnknown
         case tooSmall(minimumBytes: Int64)

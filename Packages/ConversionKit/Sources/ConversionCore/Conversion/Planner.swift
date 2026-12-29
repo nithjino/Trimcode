@@ -294,63 +294,7 @@ public enum Planner {
             }
         }
 
-        // Subtitles (M9): explicit choice only; soft tracks need unchanged timing; burn-in needs libass.
-        var plannedSubtitle: PlannedSubtitle?
-        if let choice = settings.edits.subtitles {
-            let field = "edits.subtitles"
-            var valid = true
-            if case .embedded(let index, _) = choice.source {
-                if let stream = asset.stream(at: index), stream.kind == .subtitle {
-                    if stream.subtitle?.isBitmap == true {
-                        valid = false
-                        issues.block(.subtitleInvalid, field, "Picture-based subtitles can't be converted or burned in by this version.",
-                                     "Choose a text subtitle track or file, or None.")
-                    }
-                } else {
-                    valid = false
-                    issues.block(.subtitleInvalid, field, "The selected subtitle track does not exist in this file.", "Choose another subtitle track or None.")
-                }
-            }
-            if valid, !SubtitleChoice.textCodecs.contains(choice.source.codecName) {
-                valid = false
-                issues.block(.subtitleInvalid, field, "These subtitles (\(choice.source.codecName)) are not a supported text format.",
-                             "Choose SRT, ASS, or WebVTT subtitles.")
-            }
-            switch choice.mode {
-            case .softTrack where valid:
-                if settings.edits.changesTiming {
-                    issues.block(.softSubtitlesNeedUnchangedTiming, field,
-                                 "A subtitle track can be added only when the video's timing is unchanged (no trim, segments, speed, reverse, or replacement audio).",
-                                 "Choose Burn In, or remove the timing edits.")
-                }
-                if let codec = SubtitleChoice.softTrackCodec(for: container.id, from: choice.source.codecName) {
-                    plannedSubtitle = PlannedSubtitle(source: choice.source, codec: codec)
-                    let encoder = codec.subtitleEncoderName
-                    if let capabilities = context.capabilities, !capabilities.listsEncoder(encoder) {
-                        issues.block(.encoderUnavailable, field, "This FFmpeg installation can't write \(encoder) subtitles.",
-                                     "Choose Burn In, or another format.")
-                    }
-                    if codec.rawValue == "webvtt" {
-                        // M9 finding: FFmpeg 9 escapes "{" and "\" in its internal subtitle text and its
-                        // WebVTT writer leaves the escapes in (MP4 and MKV tracks are exact).
-                        issues.note(.subtitleStylingLost, field, "In WebM subtitle tracks, curly braces and backslashes in the text appear with extra marks (an FFmpeg limitation). Other text is kept exactly.",
-                                    severity: .warning)
-                    }
-                    if SubtitleChoice.losesStyling(from: choice.source.codecName, to: codec) {
-                        issues.note(.subtitleStylingLost, field, "\(container.displayName) subtitle tracks are plain text: the ASS styling (fonts, colors, positions) is lost.",
-                                    severity: .warning)
-                    }
-                }
-            case .burnIn where valid:
-                if let capabilities = context.capabilities, !capabilities.listsFilter("subtitles") {
-                    issues.block(.libassMissing, field,
-                                 "Burning in subtitles needs FFmpeg's subtitles filter (libass), which this installation lacks. Subtitle tracks and every other feature still work.",
-                                 "Choose Subtitle Track instead, or install an FFmpeg build with libass.")
-                }
-            default:
-                break
-            }
-        }
+        let plannedSubtitle = planSubtitles(settings.edits, asset: asset, container: container, capabilities: context.capabilities, issues: &issues)
 
         // Omitted streams are listed, never dropped silently (section 3, "Delivery boundaries").
         let sourceAudioKept: [Int] = if case .replacement? = compiled?.timeline?.audio { [] } else { plannedAudio.map { [$0.streamIndex] } ?? [] }
@@ -555,6 +499,67 @@ public enum Planner {
             checkCapabilities(capabilities, encoder: audioProfile.encoder, muxer: nil, issues: &issues)
         }
         return (plannedAudio, expectedAudio)
+    }
+
+    /// Subtitle stage (M9): explicit choice only; soft tracks need unchanged timing and a format
+    /// that holds them; burn-in, which is part of the timeline, needs libass.
+    static func planSubtitles(_ edits: EditRecipe, asset: MediaAsset, container: ContainerProfile, capabilities: CapabilitySet?,
+                              issues: inout [ValidationIssue]) -> PlannedSubtitle? {
+        guard let choice = edits.subtitles else { return nil }
+        let field = "edits.subtitles"
+        if case .embedded(let index, _) = choice.source {
+            guard let stream = asset.stream(at: index), stream.kind == .subtitle else {
+                issues.block(.subtitleInvalid, field, "The selected subtitle track does not exist in this file.", "Choose another subtitle track or None.")
+                return nil
+            }
+            guard stream.subtitle?.isBitmap != true else {
+                issues.block(.subtitleInvalid, field, "Picture-based subtitles can't be converted or burned in by this version.",
+                             "Choose a text subtitle track or file, or None.")
+                return nil
+            }
+        }
+        guard SubtitleChoice.textCodecs.contains(choice.source.codecName) else {
+            issues.block(.subtitleInvalid, field, "These subtitles (\(choice.source.codecName)) are not a supported text format.",
+                         "Choose SRT, ASS, or WebVTT subtitles.")
+            return nil
+        }
+        if choice.mode == .burnIn {
+            if let capabilities, !capabilities.listsFilter("subtitles") {
+                issues.block(.libassMissing, field,
+                             "Burning in subtitles needs FFmpeg's subtitles filter (libass), which this installation lacks. Subtitle tracks and every other feature still work.",
+                             SubtitleChoice.defaultMode(for: container.id) == .softTrack
+                                 ? "Choose Subtitle Track instead, or install an FFmpeg build with libass."
+                                 : "\(container.displayName) files can't hold a subtitle track. Install an FFmpeg build with libass, or choose another format or None.")
+            }
+            return nil
+        }
+        if edits.changesTiming {
+            issues.block(.softSubtitlesNeedUnchangedTiming, field,
+                         "A subtitle track can be added only when the video's timing is unchanged (no trim, segments, speed, reverse, or replacement audio).",
+                         "Choose Burn In, or remove the timing edits.")
+        }
+        guard let codec = SubtitleChoice.softTrackCodec(for: container.id, from: choice.source.codecName) else {
+            if !container.audioOnly { // Audio-only formats already refuse every picture edit.
+                issues.block(.subtitleInvalid, field, "\(container.displayName) files can't hold a subtitle track.", "Choose Burn In, or another format.")
+            }
+            return nil
+        }
+        let encoder = codec.subtitleEncoderName
+        if let capabilities, !capabilities.listsEncoder(encoder) {
+            issues.block(.encoderUnavailable, field, "This FFmpeg installation can't write \(encoder) subtitles.",
+                         "Choose Burn In, or another format.")
+        }
+        if codec.rawValue == "webvtt" {
+            // M9 finding: FFmpeg 9 escapes "{" and "\" in its internal subtitle text and its
+            // WebVTT writer leaves the escapes in (MP4 and MKV tracks are exact).
+            issues.note(.subtitleStylingLost, field, "In WebM subtitle tracks, curly braces and backslashes in the text appear with extra marks (an FFmpeg limitation). Other text is kept exactly.",
+                        severity: .warning)
+        }
+        if SubtitleChoice.losesStyling(from: choice.source.codecName, to: codec) {
+            issues.note(.subtitleStylingLost, field, "\(container.displayName) subtitle tracks are plain text: the ASS styling (fonts, colors, positions) is lost.",
+                        severity: .warning)
+        }
+        return PlannedSubtitle(source: choice.source, codec: codec)
     }
 
     static func checkCapabilities(_ capabilities: CapabilitySet?, encoder: EncoderID?, muxer: String?, issues: inout [ValidationIssue]) {

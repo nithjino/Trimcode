@@ -68,7 +68,6 @@ public struct MediaInspector: Sendable {
         )
         let result = try await launch(request, run: run)
         if result.stopReason == .timedOut { throw .timedOut }
-        if result.stopReason == .canceled { throw .canceled }
         if result.standardOutputTruncated { throw .outputTooLarge }
         guard result.termination == .exited(0) else {
             throw .unreadableMedia(diagnosticExcerpt: String(result.standardErrorText.suffix(2000)))
@@ -100,21 +99,10 @@ public struct MediaInspector: Sendable {
     }
 
     private func launch(_ request: ProcessRequest, run: ChildRun?) async throws(InspectionError) -> ProcessResult {
-        if let run {
-            switch await run(request) {
-            case nil: throw .canceled
-            case .failure(let error)?: throw .launchFailed(error.description)
-            case .success(let finished)?: return finished
-            }
-        }
-        do {
-            return try await runner.run(request)
-        } catch let error as ProcessLaunchError {
-            throw .launchFailed(error.description)
-        } catch is CancellationError {
-            throw .canceled
-        } catch {
-            throw .launchFailed(String(describing: error))
+        switch await (run ?? runner.childRun)(request) {
+        case nil: throw .canceled
+        case .failure(let error)?: throw .launchFailed(error.description)
+        case .success(let finished)?: return finished
         }
     }
 
@@ -136,7 +124,6 @@ public struct MediaInspector: Sendable {
             } catch {
                 continue
             }
-            if result.stopReason == .canceled { throw .canceled }
             guard result.succeeded else { continue }
             asset.streams[index].video?.addFrameMetadata(String(decoding: result.standardOutput, as: UTF8.self))
         }

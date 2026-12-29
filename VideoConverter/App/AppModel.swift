@@ -56,8 +56,8 @@ final class AppModel {
     let speechModels: SpeechModelStore
     var speechModel: SpeechModelState = .missing
     @ObservationIgnored var speechDownload: Task<Void, Never>?
-    /// Reopens the workspace window (Dock reopen); set once the window first appears.
-    var openWorkspace: (() -> Void)?
+    /// Opens the workspace window, or brings it forward.
+    @ObservationIgnored var openWorkspace: (() -> Void)?
 
     init(options: LaunchOptions) {
         self.options = options
@@ -154,6 +154,16 @@ final class AppModel {
 
     func preset(_ id: PresetID) -> Preset? { allPresets.first { $0.id == id } }
 
+    /// Why this FFmpeg or Mac can't use the preset, or `nil`.
+    func unavailableReason(_ preset: Preset) -> String? {
+        PresetRegistry.unavailableReason(preset, capabilities: capabilities, hardware: hardware)
+    }
+
+    /// The preset's name in a menu; an unavailable one is also disabled there.
+    func menuTitle(_ preset: Preset) -> String {
+        unavailableReason(preset) == nil ? preset.name : "\(preset.name) (unavailable)"
+    }
+
     /// The preset these settings still match exactly, or `nil` for custom settings.
     func matchingPreset(_ settings: ConversionDraft.Settings) -> Preset? {
         guard let id = settings.presetID, let preset = preset(id), settings.matches(preset) else { return nil }
@@ -189,8 +199,13 @@ final class AppModel {
         }
     }
 
-    var toolsReady: Bool {
-        if case .ready = toolState { true } else { false }
+    /// Why nothing can use FFmpeg yet, or `nil` when the tools are ready.
+    var toolsBlockedReason: String? {
+        switch toolState {
+        case .checking: "Checking for FFmpeg…"
+        case .ready: nil
+        case .unavailable: Planner.toolsNeededMessage
+        }
     }
 
     var toolsUnavailable: Bool {
@@ -350,7 +365,7 @@ final class AppModel {
     /// Why Convert is unavailable for the selection, or `nil` when it can start. With several
     /// videos selected, one that is ready is enough (D52); the others are listed with their reasons.
     var convertBlockedReason: String? {
-        if !toolsReady { return Planner.toolsNeededMessage }
+        if let toolsBlockedReason { return toolsBlockedReason }
         let selected = workspace.selectedSources
         guard !selected.isEmpty else { return "Choose a video to convert." }
         if !jobs.isLoaded { return "Loading the queue…" }
@@ -401,6 +416,7 @@ final class AppModel {
             // The frozen plan gets its own ID here, at enqueue (display plans share one).
             guard let asset = source.asset, let draft = workspace.draft(for: source.id),
                   case .planned(let plan) = Planner.plan(draft, in: context(for: asset), planID: UUID().uuidString) else { return nil }
+            workspace.markConverted(source.id)
             return QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: try? source.url.bookmarkData())
         }
         let startsNow = startsImmediately

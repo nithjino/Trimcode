@@ -63,14 +63,15 @@ struct AccessorySections: View, EditRecipeSection {
                     case .none: set("Subtitles") { $0.subtitles = nil }
                     case .embedded(let index):
                         let codec = asset.stream(at: index)?.codecName ?? "subrip"
-                        set("Subtitles") { $0.subtitles = SubtitleChoice(source: .embedded(streamIndex: index, codecName: codec), mode: $0.subtitles?.mode ?? .softTrack) }
+                        let mode = edits.subtitles?.mode ?? SubtitleChoice.defaultMode(for: settings.container)
+                        set("Subtitles") { $0.subtitles = SubtitleChoice(source: .embedded(streamIndex: index, codecName: codec), mode: mode) }
                     case .file: chooseSubtitleFile()
                     }
                 }
             )) {
                 Text("None").tag(SubtitleSelection.none)
                 ForEach(text) { stream in
-                    Text("Track \(stream.index) · \(stream.language.flatMap { Locale.current.localizedString(forLanguageCode: $0) } ?? "Unknown language") · \(stream.codecName?.uppercased() ?? "")")
+                    Text("Track \(stream.index) · \(stream.language.map(Format.language) ?? "Unknown language") · \(stream.codecName?.uppercased() ?? "")")
                         .tag(SubtitleSelection.embedded(stream.index))
                 }
                 if case .external(let source, _, _)? = edits.subtitles?.source {
@@ -82,7 +83,7 @@ struct AccessorySections: View, EditRecipeSection {
             .accessibilityIdentifier("subtitlePicker")
             if edits.subtitles != nil {
                 Picker("Show as", selection: Binding(get: { edits.subtitles?.mode ?? .softTrack }, set: { mode in set("Subtitle Mode") { $0.subtitles?.mode = mode } })) {
-                    Text("Subtitle Track").tag(SubtitleChoice.Mode.softTrack)
+                    if SubtitleChoice.defaultMode(for: settings.container) == .softTrack { Text("Subtitle Track").tag(SubtitleChoice.Mode.softTrack) }
                     Text("Burn In").tag(SubtitleChoice.Mode.burnIn)
                 }
                 .pickerStyle(.segmented)
@@ -369,6 +370,17 @@ struct IntervalFields: View {
     }
 }
 
+private extension Binding {
+    /// One property of a layer; `adjust` corrects a value before the changed layer is applied.
+    @MainActor init<Layer>(_ layer: Layer, _ keyPath: WritableKeyPath<Layer, Value>, adjust: @escaping (Value) -> Value = { $0 }, update: @escaping (Layer) -> Void) {
+        self.init(get: { layer[keyPath: keyPath] }, set: { value in
+            var changed = layer
+            changed[keyPath: keyPath] = adjust(value)
+            update(changed)
+        })
+    }
+}
+
 struct CaptionEditor: View {
     let index: Int
     let caption: Caption
@@ -410,13 +422,8 @@ struct CaptionEditor: View {
         .accessibilityLabel("Caption \(index + 1)")
     }
 
-    /// One caption property; `adjust` corrects a value before it is applied.
     private func binding<Value>(_ keyPath: WritableKeyPath<Caption, Value>, adjust: @escaping (Value) -> Value = { $0 }) -> Binding<Value> {
-        Binding(get: { caption[keyPath: keyPath] }, set: { value in
-            var changed = caption
-            changed[keyPath: keyPath] = adjust(value)
-            update(changed)
-        })
+        Binding(caption, keyPath, adjust: adjust, update: update)
     }
 
     private func commit() {
@@ -466,20 +473,15 @@ struct OverlayEditor: View {
                 .accessibilityValue("\(Int((overlay.opacity * 100).rounded())) percent")
                 Text("\(Int((overlay.opacity * 100).rounded()))%")
                     .monospacedDigit().foregroundStyle(.secondary)
-                    .frame(width: 36, alignment: .trailing)
+                    .fixedSize().frame(minWidth: 40, alignment: .trailing)
                     .accessibilityHidden(true)
             }
         }
         IntervalFields(label: "Image \(index + 1)", interval: overlay.interval, timing: timing) { binding(\.interval).wrappedValue = $0 }
     }
 
-    /// One overlay property; `adjust` corrects a value before it is applied.
     private func binding<Value>(_ keyPath: WritableKeyPath<ImageOverlay, Value>, adjust: @escaping (Value) -> Value = { $0 }) -> Binding<Value> {
-        Binding(get: { overlay[keyPath: keyPath] }, set: { value in
-            var changed = overlay
-            changed[keyPath: keyPath] = adjust(value)
-            update(changed)
-        })
+        Binding(overlay, keyPath, adjust: adjust, update: update)
     }
 }
 
@@ -516,11 +518,7 @@ struct BlurEditor: View {
     }
 
     private func binding<Value>(_ keyPath: WritableKeyPath<BlurRegion, Value>) -> Binding<Value> {
-        Binding(get: { blur[keyPath: keyPath] }, set: { value in
-            var changed = blur
-            changed[keyPath: keyPath] = value
-            update(changed)
-        })
+        Binding(blur, keyPath, update: update)
     }
 }
 

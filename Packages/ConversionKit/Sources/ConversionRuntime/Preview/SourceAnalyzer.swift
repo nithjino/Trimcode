@@ -125,6 +125,7 @@ public struct SourceAnalyzer: Sendable {
     public func transcribe(source: SourceIdentity, audioStreamIndex: Int, language: SpeechLanguage, models: SpeechModelStore, duration: MediaTime?,
                            directory: String, area: OutputArea, progress: @escaping Progress) async throws(AnalysisError) -> String {
         try await Self.withFolder { folder in
+            _ = try area.validatedDirectory(directory) // Before minutes of transcription, not after.
             for (name, file) in [("speech.bin", SpeechModelFile.speech), ("voice.bin", .voiceDetection)] {
                 try FileManager.default.createSymbolicLink(at: folder.appending(path: name), withDestinationURL: models.url(file))
             }

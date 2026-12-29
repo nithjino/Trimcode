@@ -29,7 +29,7 @@ extension AppModel {
 
     // MARK: Subtitles and overlays (M9)
 
-    /// Inspects a subtitle file and selects it (as a track unless burn-in was already chosen).
+    /// Inspects a subtitle file and selects it (shown as already chosen, or as the format allows).
     func chooseSubtitleFile(_ sourceID: String, url: URL) async -> String? {
         let file: MediaAsset
         do {
@@ -40,7 +40,8 @@ extension AppModel {
         guard let stream = file.subtitleStreams.first, let codec = stream.codecName, SubtitleChoice.textCodecs.contains(codec) else {
             return "“\(url.lastPathComponent)” isn't an SRT, ASS, or WebVTT subtitle file."
         }
-        let mode = workspace.draft(for: sourceID)?.settings.edits.subtitles?.mode ?? .softTrack
+        guard let settings = workspace.draft(for: sourceID)?.settings else { return nil }
+        let mode = settings.edits.subtitles?.mode ?? SubtitleChoice.defaultMode(for: settings.container)
         workspace.setEdits(sourceID, undoName: "Subtitles") {
             $0.subtitles = SubtitleChoice(source: .external(source: file.source, streamIndex: stream.index, codecName: codec), mode: mode)
         }

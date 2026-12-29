@@ -82,23 +82,21 @@ public struct QualitySearch: Sendable, Hashable {
 extension ConversionPlan {
     /// This plan at another CRF.
     public func atQuality(_ crf: Int) -> ConversionPlan? {
-        guard var video else { return nil }
-        video.rateControl = .quality(Double(crf))
-        video.budget = nil
-        return replacing(video: video, container: container, audio: audio, subtitle: subtitle)
+        guard video != nil else { return nil }
+        var plan = self
+        plan.video?.rateControl = .quality(Double(crf))
+        plan.video?.budget = nil
+        return plan
     }
 
     /// The edited picture alone, for `FFmpegArguments.encode(lossless: true)`.
     public var losslessReference: ConversionPlan? {
-        guard var video, let container = ProfileRegistry.containers[.matroska] else { return nil }
-        video.budget = nil
-        return replacing(video: video, container: container, audio: nil, subtitle: nil)
-    }
-
-    private func replacing(video: PlannedVideo, container: ContainerProfile, audio: PlannedAudio?, subtitle: PlannedSubtitle?) -> ConversionPlan {
-        ConversionPlan(id: id, draftRevision: draftRevision, sourceAssetID: sourceAssetID, source: source,
-                       toolchain: toolchain, presetID: presetID, container: container, video: video, audio: audio,
-                       omitted: omitted, edits: edits, trim: trim, timeline: timeline, subtitle: subtitle, outputDirectory: outputDirectory,
-                       outputFileName: outputFileName, title: title, creationTime: creationTime, expected: expected, notes: notes)
+        guard video != nil, let matroska = ProfileRegistry.containers[.matroska] else { return nil }
+        var plan = self
+        plan.container = matroska
+        plan.video?.budget = nil
+        plan.audio = nil
+        plan.subtitle = nil
+        return plan
     }
 }

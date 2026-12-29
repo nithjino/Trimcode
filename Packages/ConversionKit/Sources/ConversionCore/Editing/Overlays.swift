@@ -48,6 +48,13 @@ public struct SubtitleChoice: Sendable, Hashable, Codable {
         }
     }
 
+    /// How subtitles are shown unless the person chooses: a track, or drawn into the picture when
+    /// the format has a picture but can't hold a subtitle track (GIF).
+    public static func defaultMode(for container: ContainerID) -> Mode {
+        guard ProfileRegistry.containers[container]?.audioOnly == false else { return .softTrack }
+        return softTrackCodec(for: container, from: "subrip") == nil ? .burnIn : .softTrack
+    }
+
     /// Converting ASS styling to plain-text tracks loses positions, fonts, and colors.
     public static func losesStyling(from codec: String, to output: CodecID) -> Bool {
         isASS(codec) && output.rawValue != "ass"
