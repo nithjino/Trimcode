@@ -16,7 +16,8 @@ struct AdvancedEncodingTests {
         // 10 MiB over 60 s with 128 kb/s audio: 10 × 2^20 × 8 × 0.97 / 60 − 128 000.
         let budget = try TargetSizeBudget.budget(targetBytes: 10 << 20, duration: .seconds(60), audioBitsPerSecond: 128_000,
                                                  videoRange: 100_000...200_000_000).get()
-        #expect(budget.videoBitsPerSecond == Int((Double(10 << 20) * 8 * 0.97 / 60 - 128_000).rounded(.down)))
+        let expected: Double = Double(10 << 20) * 8 * 0.97 / 60 - 128_000
+        #expect(budget.videoBitsPerSecond == Int(expected.rounded(.down)))
         #expect(budget.videoBitsPerSecond == 1_228_158 && budget.reserveFraction == 0.03)
 
         #expect(TargetSizeBudget.budget(targetBytes: 1 << 20, duration: nil, audioBitsPerSecond: 0, videoRange: 1...10) == .failure(.durationUnknown))
@@ -126,6 +127,34 @@ struct AdvancedEncodingTests {
         #expect(!ProfileRegistry.containers[.matroska]!.videoEncoders.contains(.h264VideoToolbox))
         #expect(ProfileRegistry.videoEncoders[.h264VideoToolbox]?.softwareEquivalent == .libx264)
     }
+
+    #if os(Linux)
+    /// The upload comes after every other filter: alone, in a simple chain, and inside a timeline's graph.
+    @Test func vaapiUploadsFramesAfterEveryOtherFilter() throws {
+        var caps = try ffmpeg9Capabilities()
+        caps.encoders.insert("h264_vaapi")
+        func arguments(_ edit: (inout EditRecipe) -> Void) throws -> [String] {
+            let plan = try planned(try planned("av-basic", preset: PresetRegistry.generalMP4, capabilities: caps) {
+                $0 = FormatChanges.changeVideoEncoder($0, to: .h264VAAPI).settings
+                edit(&$0.edits)
+            })
+            #expect(plan.expected.video?.pixelFormat == "yuv420p")
+            return try #require(FFmpegArguments.encode(plan, inputPath: "/in", outputPath: "/s/out.mp4"))
+        }
+        let plain = try arguments { _ in }
+        #expect(plain.adjacent("-filter:v", "format=nv12,hwupload") && plain.adjacent("-vaapi_device", "/dev/dri/renderD128"))
+        #expect(try #require(plain.firstIndex(of: "-vaapi_device")) < #require(plain.firstIndex(of: "-i")))
+        #expect(plain.adjacent("-c:v", "h264_vaapi") && plain.adjacent("-rc_mode", "VBR") && plain.adjacent("-b:v", "8000000") && plain.adjacent("-bsf:v", "extract_extradata") && !plain.contains("-pix_fmt"))
+
+        let chain = try arguments { $0.resize = .width(160); $0.frameRate = .constant(Rational(24, 1)!) }
+        let filters = try #require(chain.firstIndex(of: "-filter:v").map { chain[$0 + 1] })
+        #expect(filters.contains("scale=160") && filters.contains("fps=24") && filters.hasSuffix(",format=nv12,hwupload"))
+
+        let timeline = try arguments { $0.speed = PlaybackSpeed(Rational(2, 1)!) }
+        let graph = try #require(timeline.firstIndex(of: "-filter_complex").map { timeline[$0 + 1] })
+        #expect(graph.contains("format=nv12,hwupload[vout]") && !timeline.contains("-filter:v"))
+    }
+    #endif
 
     @Test func rateControlsNeverLeakBetweenEncoderFamilies() throws {
         let media = try asset("av-basic")

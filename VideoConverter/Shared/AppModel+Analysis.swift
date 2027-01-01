@@ -1,6 +1,6 @@
-import AppKit
 import ConversionCore
 import ConversionRuntime
+import Foundation
 import Observation
 
 /// The one long helper the person can start on a video at a time (finding cuts, testing quality,
@@ -44,7 +44,7 @@ final class HelperTask {
             guard runID == id else { return }
             if !Task.isCancelled { messages[key] = message }
             running = nil
-            if let message { AccessibilityNotification.Announcement(message).post() }
+            if let message { AppFeedback.announce(message) }
         }
     }
 
@@ -73,8 +73,8 @@ struct TimelineStrip {
 
     static let frameCount = 14
     var key: Key
-    var frames: [NSImage?] = Array(repeating: nil, count: frameCount)
-    var waveform: NSImage?
+    var frames: [StillImage?] = Array(repeating: nil, count: frameCount)
+    var waveform: StillImage?
     var isComplete = false
 }
 
@@ -118,9 +118,7 @@ extension AppModel {
         if let audio = key.audio, strip.waveform == nil {
             let data = await analyzer.waveform(sourcePath: path, audioStreamIndex: audio, duration: duration, width: 1600, height: 80)
             guard !Task.isCancelled, strips[sourceID]?.key == key else { return }
-            let image = data.flatMap(NSImage.init(data:))
-            image?.isTemplate = true
-            strips[sourceID]?.waveform = image
+            strips[sourceID]?.waveform = data.flatMap(StillImage.template)
         }
         strips[sourceID]?.isComplete = true
     }
@@ -227,7 +225,7 @@ extension AppModel {
     func transcribe(_ sourceID: String, language: SpeechLanguage) {
         guard transcribeBlockedReason(sourceID) == nil, let analyzer = analyzer(), let asset = workspace.source(sourceID)?.asset,
               let settings = workspace.draft(for: sourceID)?.settings, let audio = settings.selectedAudio(in: asset) else { return }
-        helper.start(.speech, sourceID: sourceID, detail: "Listening for speech on this Mac…") { report in
+        helper.start(.speech, sourceID: sourceID, detail: "Listening for speech on this \(PlatformText.computer)…") { report in
             let path: String
             do {
                 path = try await analyzer.transcribe(source: asset.source, audioStreamIndex: audio.index, language: language, models: self.speechModels,

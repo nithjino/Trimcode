@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -74,7 +78,7 @@ struct OutputAreaTests {
         let scratch = try Scratch()
         let reservation = try area.reserve(directory: scratch.directory, fileName: "out.mp4", attemptID: "attempt-1")
         let staging = try area.createStaging(for: reservation)
-        var info = Darwin.stat()
+        var info = stat()
         #expect(stat(staging, &info) == 0 && info.st_mode & 0o777 == 0o700)
         #expect(staging.hasSuffix("/.VideoConverter-attempt-1"))
         #expect(throws: OutputAreaError.self) { try area.createStaging(for: reservation) } // never reused
@@ -112,7 +116,8 @@ struct OutputAreaTests {
     }
 
     /// exFAT is local and writable but has no exclusive rename: it must be refused before encoding, not after.
-    @Test func aDriveWithoutExclusiveRenameIsRefused() async throws {
+    @Test(.disabled(if: isLinux, "Needs hdiutil; Linux refuses by file system type and by trying the rename"))
+    func aDriveWithoutExclusiveRenameIsRefused() async throws {
         let scratch = try Scratch()
         let image = scratch.path("exfat.dmg")
         let mount = scratch.path("Mount")
@@ -130,6 +135,31 @@ struct OutputAreaTests {
             try area.reserve(directory: mount, fileName: "a.mp4", attemptID: "a")
         }
         #expect(await area.volumeProblem(mount) != nil)
+        #expect(await area.volumeProblem(scratch.directory) == nil)
+    }
+
+    #if os(Linux)
+    /// What publishing uses on `ntfs-3g`, which has no exclusive rename.
+    @Test func publishingWithAHardLinkNeverReplacesAndLeavesOneName() throws {
+        let scratch = try Scratch()
+        let (new, taken, free) = (scratch.path("new"), scratch.path("taken"), scratch.path("free"))
+        try write(new, "new")
+        try write(taken, "mine")
+        #expect(OutputArea.linkExclusively(new, to: taken) != 0 && errno == EEXIST)
+        #expect(try String(contentsOfFile: taken, encoding: .utf8) == "mine")
+        #expect(try String(contentsOfFile: new, encoding: .utf8) == "new")
+        #expect(OutputArea.linkExclusively(new, to: free) == 0)
+        #expect(try String(contentsOfFile: free, encoding: .utf8) == "new")
+        #expect(!OutputArea.exists(new))
+        #expect(!OutputArea.isOnLocalDisk("/proc"), "not a disk, as with a network share")
+    }
+    #endif
+
+    @Test func theExclusiveRenameCheckLeavesNothingBehind() async throws {
+        let scratch = try Scratch()
+        let reservation = try area.reserve(directory: scratch.directory, fileName: "out.mp4", attemptID: "a")
+        let staging = try area.createStaging(for: reservation)
+        #expect(try FileManager.default.contentsOfDirectory(atPath: staging).isEmpty)
         #expect(await area.volumeProblem(scratch.directory) == nil)
     }
 
@@ -156,9 +186,10 @@ struct OutputAreaTests {
             try area.reserve(directory: scratch.path("locked"), fileName: "a.mp4", attemptID: "a")
         }
         let greedy = OutputArea(minimumFreeBytes: .max)
-        #expect(throws: OutputAreaError.self) {
+        let full = #expect(throws: OutputAreaError.self) {
             try greedy.reserve(directory: scratch.directory, fileName: "a.mp4", attemptID: "a")
         }
+        #expect((full as (any Error)?)?.localizedDescription.hasPrefix("There is not enough free space") == true, "a sentence, not a code name")
     }
 
     /// The attempt journal, source identities, and tool fingerprints read the device the same way (H06).

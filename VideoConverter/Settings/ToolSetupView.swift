@@ -19,7 +19,7 @@ struct ToolSetupView: View {
         } description: {
             VStack(spacing: 10) {
                 Text(explicitSelectionFailed
-                     ? "Trimcode keeps using the programs you chose and does not switch to another installation on its own."
+                     ? Wording.chosenTools
                      : "They are installed separately from Trimcode, for example with Homebrew. Trimcode never installs or changes them.")
                 if let report {
                     VStack(alignment: .leading, spacing: 6) {

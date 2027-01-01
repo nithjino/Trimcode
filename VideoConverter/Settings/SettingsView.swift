@@ -84,7 +84,7 @@ struct GeneralSettingsView: View {
             } header: {
                 Text("New Conversions")
             } footer: {
-                Text("Applies to videos you add from now on. Videos already in the list keep their settings.")
+                Text(Wording.newConversions)
             }
             Section {
                 LabeledContent("Most inputs per timeline") {
@@ -166,7 +166,7 @@ struct StorageSettingsView: View {
                     }
                 }
             } footer: {
-                Text("Still frames and short samples made for previews. The oldest are removed automatically when the cache is full. The preview currently shown is kept.")
+                Text(Wording.previewCache)
             }
             Section {
                 LabeledContent("Location") {
@@ -206,7 +206,7 @@ struct ToolsSettingsView: View {
                         .disabled(model.explicitSelection == nil)
                 }
             } footer: {
-                Text("Trimcode uses FFmpeg and FFprobe that you install and maintain. It never downloads, installs, or modifies them.")
+                Text(Wording.tools)
             }
         }
         .formStyle(.grouped)
@@ -247,9 +247,6 @@ struct ToolsSettingsView: View {
         Section("Installation") {
             LabeledContent("Source", value: snapshot.discovery.usedExplicitSelection ? "Chosen by you" : "Found automatically")
             LabeledContent("Pairing", value: pairingDescription(snapshot.discovery.pairing))
-            if let probe = model.feasibility?.probe {
-                LabeledContent("Test inspection", value: probe.succeeded ? "Succeeded" : "Failed")
-            }
             if let issue = model.configurationIssue {
                 Label(issueDescription(issue), systemImage: "exclamationmark.triangle")
             }
@@ -276,7 +273,7 @@ struct ToolsSettingsView: View {
             } header: {
                 Text("Capabilities")
             } footer: {
-                Text("Listed means this FFmpeg build includes the component. Each preset still checks that its conversion works before it is offered.")
+                Text(Wording.capabilities)
             }
         case .unavailable(let reason)?:
             Section("Capabilities") {
@@ -301,8 +298,8 @@ struct ToolsSettingsView: View {
 
     private func issueDescription(_ issue: ToolConfigurationStore.LoadIssue) -> String {
         switch issue {
-        case .unreadable: "Your saved tool choice could not be read, so tools were found automatically."
-        case .unsupportedSchema: "Your saved tool choice came from a newer version of Trimcode, so tools were found automatically."
+        case .unreadable: Wording.toolChoiceUnreadable
+        case .unsupportedSchema: Wording.toolChoiceNewer
         }
     }
 }

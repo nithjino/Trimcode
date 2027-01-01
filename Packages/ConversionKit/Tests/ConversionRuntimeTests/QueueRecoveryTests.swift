@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -112,6 +116,25 @@ struct QueueRecoveryTests {
         #expect(ProcessLiveness.of(goneIdentity) == .exited)
     }
 
+    #if os(Linux)
+    @Test func linuxStartTimesAreReadPastTheProgramName() throws {
+        let fields = (3...30).map { $0 == 22 ? "123456" : "\($0)" }.joined(separator: " ")
+        let start = try #require(ProcessLiveness.start(inStat: "42 (my) (odd name) \(fields)\n"))
+        #expect(start.seconds == 1234 && start.microseconds == 560_000) // 100 ticks a second
+        #expect(ProcessLiveness.start(inStat: "42 (short) S 1 2") == nil)
+    }
+
+    /// Start times count from boot, so after a restart a matching PID and time prove nothing.
+    @Test func aChildFromBeforeARestartHasExited() async throws {
+        let child = try runner.launch(ProcessRequest(executable: URL(filePath: "/bin/sleep"), arguments: ["30"]))
+        defer { child.cancel() }
+        var identity = try #require(ProcessLiveness.identity(of: child.processID, executable: "/bin/sleep"))
+        #expect(identity.bootID != nil && ProcessLiveness.of(identity) == .running)
+        identity.bootID = "another boot"
+        #expect(ProcessLiveness.of(identity) == .exited)
+    }
+    #endif
+
     @Test func crashBeforeTheRenameCleansUpAndPublishesNothing() throws {
         var layout = try layout(stage: .publishing, jobStage: .publishing)
         layout.journal.stagedFile = AttemptJournal.FileIdentity.of(layout.staged)
@@ -122,6 +145,16 @@ struct QueueRecoveryTests {
         #expect(interruption(result)?.kind == .stopped)
         #expect(!exists(layout.staging))
         #expect(try Data(contentsOf: URL(filePath: layout.reserved)) == before, "an unrelated file is never adopted or touched")
+    }
+
+    /// Publishing with a hard link (`ntfs-3g`) ended before the staged name was removed.
+    @Test func crashBetweenLinkAndUnlinkOffersTheFile() throws {
+        var layout = try layout(stage: .publishing, jobStage: .publishing)
+        layout.journal.stagedFile = AttemptJournal.FileIdentity.of(layout.staged)
+        #expect(link(layout.staged, layout.reserved) == 0)
+        let found = try #require(interruption(QueueRecovery().reconcile(jobs: [layout.job], journals: [layout.journal])))
+        #expect(found.kind == .outputFound && found.outputPath == layout.reserved)
+        #expect(exists(layout.reserved) && !exists(layout.staging))
     }
 
     @Test func crashAfterTheRenameOffersTheFileOnce() throws {
@@ -255,8 +288,9 @@ struct QueueRecoveryTests {
         try Data(repeating: 1, count: 500).write(to: URL(filePath: other))
         changed.state = .interrupted(Interruption(kind: .outputFound, stage: .publishing, attemptID: "a2", outputPath: other,
                                                   outputFile: AttemptJournal.FileIdentity.of(other), detail: ""))
-        try FileManager.default.removeItem(atPath: other)
-        try Data(repeating: 1, count: 500).write(to: URL(filePath: other)) // Same name and size, different file.
+        // Same name and size, different file. Made before the first is gone: ext4 reuses a deleted file's number at once.
+        try Data(repeating: 1, count: 500).write(to: URL(filePath: other + ".new"))
+        #expect(rename(other + ".new", other) == 0)
         try store.save(QueueSnapshot(jobs: [changed], paused: false))
         let reloaded = ConversionQueue(store: store, journals: nil, outputArea: OutputArea(), makeJob: AttemptFactory().make)
         await reloaded.start()

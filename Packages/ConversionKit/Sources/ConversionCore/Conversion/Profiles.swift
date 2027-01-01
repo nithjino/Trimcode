@@ -76,6 +76,9 @@ public struct EncoderID: RawRepresentable, Sendable, Hashable, Codable {
     /// Apple VideoToolbox hardware encoders (M7): bitrate only, smoke-tested before use.
     public static let h264VideoToolbox = EncoderID(rawValue: "h264_videotoolbox")
     public static let hevcVideoToolbox = EncoderID(rawValue: "hevc_videotoolbox")
+    /// VAAPI hardware encoders on Linux (L8): bitrate only, smoke-tested before use.
+    public static let h264VAAPI = EncoderID(rawValue: "h264_vaapi")
+    public static let hevcVAAPI = EncoderID(rawValue: "hevc_vaapi")
     /// Stream copy (M7): the source stream is kept as it is, without re-encoding.
     public static let copy = EncoderID(rawValue: "copy")
     public static let aac = EncoderID(rawValue: "aac")
@@ -167,7 +170,7 @@ public struct EncoderSpeed: Sendable, Hashable {
 /// A curated video encoder (specification section 5.2). Only these produce arguments.
 public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
     public enum Family: Sendable, Hashable {
-        case x264, x265, vp8, vp9, svtAV1, proRes, videoToolboxH264, videoToolboxHEVC, gif
+        case x264, x265, vp8, vp9, svtAV1, proRes, videoToolboxH264, videoToolboxHEVC, vaapiH264, vaapiHEVC, gif
     }
 
     public var encoder: EncoderID
@@ -223,6 +226,15 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
         }
     }
 
+    private var usesVAAPI: Bool { family == .vaapiH264 || family == .vaapiHEVC }
+
+    /// Options before the inputs that open the graphics card.
+    /// shortcut: uses the first graphics card (the kernel numbers it 128), add a choice if a computer has two.
+    public var deviceArguments: [String] { usesVAAPI ? ["-vaapi_device", "/dev/dri/renderD128"] : [] }
+
+    /// The last filter before the encoder, when it reads frames from the graphics card.
+    public func uploadFilter(hdr: Bool) -> VideoFilter? { usesVAAPI ? .uploadToGPU(format: hdr ? "p010" : "nv12") : nil }
+
     /// Encoder arguments for the planned settings; `nil` for an unsupported combination.
     /// A target size needs the budgeted video bitrate (`budget`).
     public func arguments(rateControl: RateControl, speed: String, container: ContainerID, budget: SizeBudget? = nil, hdr: PlannedHDR? = nil) -> [String]? {
@@ -246,6 +258,12 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
             // Hardware only: never let VideoToolbox fall back to a software path silently.
             arguments += ["-allow_sw", "0", "-profile:v", family == .videoToolboxH264 ? "high" : hdr == nil ? "main" : "main10"]
             if family == .videoToolboxHEVC, container.tagsHEVCAsHVC1 { arguments += ["-tag:v", "hvc1"] }
+        case .vaapiH264, .vaapiHEVC:
+            arguments += ["-rc_mode", "VBR", "-profile:v", family == .vaapiH264 ? "high" : hdr == nil ? "main" : "main10"]
+            // The card writes its own stream headers. Without this, MP4 keeps the ones FFmpeg
+            // predicted, and every player decodes HEVC into garbage (seen with Mesa 26.3 on a RX 7800 XT).
+            arguments += ["-bsf:v", "extract_extradata"]
+            if family == .vaapiHEVC, container.tagsHEVCAsHVC1 { arguments += ["-tag:v", "hvc1"] }
         }
         switch rateControl {
         case .quality(let value) where family == .proRes:
@@ -265,6 +283,8 @@ public struct VideoEncoderProfile: Sendable, Hashable, Identifiable {
         case .copy:
             return nil
         }
+        // The upload sets the pixel format; the frames stay on the graphics card after it.
+        if usesVAAPI { return hdr == nil || hdrPixelFormat != nil ? arguments : nil }
         guard let hdr else { return arguments + ["-pix_fmt", pixelFormat] }
         guard let hdrPixelFormat else { return nil }
         // Color tags and mastering metadata travel with the frames. These two encoders would also try to
@@ -307,16 +327,22 @@ public struct AudioEncoderProfile: Sendable, Hashable, Identifiable {
 public enum ProfileRegistry {
     public static let containerOrder: [ContainerID] = [.mp4, .mov, .webm, .matroska, .gif, .m4a, .mp3, .flac]
 
+    #if os(Linux)
+    private static let vaapi: [EncoderID] = [.h264VAAPI, .hevcVAAPI]
+    #else
+    private static let vaapi: [EncoderID] = []
+    #endif
+
     public static let containers: [ContainerID: ContainerProfile] = [
         .mp4: ContainerProfile(id: .mp4, displayName: "MP4", muxer: "mp4", fileExtension: "mp4", probeFormatName: "mp4", fastStart: true,
-                               videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox, .libsvtav1], audioEncoders: [.aac]),
+                               videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox] + vaapi + [.libsvtav1], audioEncoders: [.aac]),
         .mov: ContainerProfile(id: .mov, displayName: "MOV", muxer: "mov", fileExtension: "mov", probeFormatName: "mov", fastStart: true,
-                               videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox, .proresKS],
+                               videoEncoders: [.libx264, .libx265, .h264VideoToolbox, .hevcVideoToolbox] + vaapi + [.proresKS],
                                audioEncoders: [.aac, .pcmS16LE, .pcmS24LE]),
         .webm: ContainerProfile(id: .webm, displayName: "WebM", muxer: "webm", fileExtension: "webm", probeFormatName: "webm", fastStart: false,
                                 videoEncoders: [.libvpxVP9, .libsvtav1, .libvpx], audioEncoders: [.libopus, .libvorbis]),
         .matroska: ContainerProfile(id: .matroska, displayName: "MKV", muxer: "matroska", fileExtension: "mkv", probeFormatName: "matroska", fastStart: false,
-                                    videoEncoders: [.libx264, .libx265, .libvpxVP9, .libsvtav1, .libvpx],
+                                    videoEncoders: [.libx264, .libx265] + vaapi + [.libvpxVP9, .libsvtav1, .libvpx],
                                     audioEncoders: [.aac, .libopus, .libvorbis, .flac]),
         // No sound: the planner leaves the audio out (D35).
         .gif: ContainerProfile(id: .gif, displayName: "GIF", muxer: "gif", fileExtension: "gif", probeFormatName: "gif", fastStart: false,
@@ -387,6 +413,21 @@ public enum ProfileRegistry {
         ),
         .hevcVideoToolbox: VideoEncoderProfile(
             encoder: .hevcVideoToolbox, codec: .hevc, displayName: "HEVC (Apple hardware)", family: .videoToolboxHEVC,
+            quality: nil, defaultQuality: nil, supportsAverageBitrate: true, bitrateRange: 500_000...100_000_000, defaultBitrate: 5_000_000,
+            speeds: [EncoderSpeed(value: "default", label: "Default")], defaultSpeed: "default",
+            pixelFormat: "yuv420p", hdrPixelFormat: "p010le", widthAlignment: 2, heightAlignment: 2,
+            isHardware: true, softwareEquivalent: .libx265
+        ),
+        // Bitrate only: VAAPI's constant quality is not CRF. HEVC names p010le so planning expects 10-bit output.
+        .h264VAAPI: VideoEncoderProfile(
+            encoder: .h264VAAPI, codec: .h264, displayName: "H.264 (graphics card)", family: .vaapiH264,
+            quality: nil, defaultQuality: nil, supportsAverageBitrate: true, bitrateRange: 500_000...100_000_000, defaultBitrate: 8_000_000,
+            speeds: [EncoderSpeed(value: "default", label: "Default")], defaultSpeed: "default",
+            pixelFormat: "yuv420p", widthAlignment: 2, heightAlignment: 2,
+            isHardware: true, softwareEquivalent: .libx264
+        ),
+        .hevcVAAPI: VideoEncoderProfile(
+            encoder: .hevcVAAPI, codec: .hevc, displayName: "HEVC (graphics card)", family: .vaapiHEVC,
             quality: nil, defaultQuality: nil, supportsAverageBitrate: true, bitrateRange: 500_000...100_000_000, defaultBitrate: 5_000_000,
             speeds: [EncoderSpeed(value: "default", label: "Default")], defaultSpeed: "default",
             pixelFormat: "yuv420p", hdrPixelFormat: "p010le", widthAlignment: 2, heightAlignment: 2,
@@ -516,7 +557,7 @@ public enum PresetRegistry {
     /// General MP4's look while encoding several times faster. Offered only after the smoke test.
     public static let fastMP4 = Preset(
         id: .fastMP4, name: "Fast MP4",
-        summary: "Much faster encoding with this Mac's video hardware. Files are usually larger than General MP4.",
+        summary: "Much faster encoding with this \(PlatformText.computer)'s video hardware. Files are usually larger than General MP4.",
         container: .mp4,
         video: Preset.Video(encoder: .h264VideoToolbox, rateControl: .averageBitrate(bitsPerSecond: 8_000_000), speed: "default"),
         audio: Preset.Audio(encoder: .aac, bitrate: 160_000, channels: .original)
@@ -559,7 +600,7 @@ public enum PresetRegistry {
         if preset.video.encoder.isHardware {
             switch hardware[preset.video.encoder] ?? .unchecked {
             case .usable: break
-            case .unchecked: return "Checking whether this Mac's video hardware can be used…"
+            case .unchecked: return "Checking whether this \(PlatformText.computer)'s video hardware can be used…"
             case .unusable(let reason): return reason
             }
         }

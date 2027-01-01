@@ -2,6 +2,9 @@ import ConversionCore
 import ConversionRuntime
 import Foundation
 import Testing
+#if os(Linux)
+@testable import Trimcode
+#endif
 
 /// Code review R05: an import belongs to its source. Removing a source cancels its queued or
 /// running inspection, nothing installs a draft for it afterwards, the remaining sources still

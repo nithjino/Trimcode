@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 @testable import ConversionRuntime
 
@@ -32,7 +36,13 @@ final class Scratch {
     func script(_ relative: String, _ body: String, executable: Bool = true) throws -> String {
         let url = root.appending(path: relative)
         try FileManager.default.createDirectory(at: url.deletingLastPathComponent(), withIntermediateDirectories: true)
-        try ("#!/bin/sh\n" + body + "\n").write(to: url, atomically: true, encoding: .utf8)
+        // Copied by another process: a child another test starts right now would inherit this process's
+        // open file, and Linux refuses to run a file someone can still write to ("Text file busy").
+        let text = url.appendingPathExtension("text")
+        try ("#!/bin/sh\n" + body + "\n").write(to: text, atomically: true, encoding: .utf8)
+        let copy = try Process.run(URL(filePath: "/bin/cp"), arguments: [text.path(percentEncoded: false), url.path(percentEncoded: false)])
+        copy.waitUntilExit()
+        try FileManager.default.removeItem(at: text)
         try FileManager.default.setAttributes([.posixPermissions: executable ? 0o755 : 0o644],
                                               ofItemAtPath: url.path(percentEncoded: false))
         return url.path(percentEncoded: false)
@@ -100,4 +110,13 @@ func processIsGone(_ pid: Int32, within timeout: Duration = .seconds(2)) async -
     return false
 }
 
+#if os(Linux)
+let isLinux = true
+#else
+let isLinux = false
+#endif
+
 func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+
+/// Whether this computer has the graphics card VAAPI encoders use.
+let hasGraphicsCard = FileManager.default.fileExists(atPath: "/dev/dri/renderD128")

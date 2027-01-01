@@ -22,37 +22,7 @@ struct JobRow: View {
     }
 }
 
-enum JobSummary {
-    static func short(_ job: QueueJob, status: EncodingStatus?) -> String {
-        switch job.state {
-        case .queued: "Waiting"
-        case .running(.encoding):
-            status?.estimate.fraction.map { $0.formatted(.percent.precision(.fractionLength(0))) } ?? "Encoding"
-        case .running(let stage): stage.title
-        case .completed: "Saved"
-        case .failed: "Failed"
-        case .canceled: "Canceled"
-        case .interrupted(let interruption): interruption.kind == .outputFound ? "File found" : "Interrupted"
-        }
-    }
-
-    /// Full status for the detail view and VoiceOver.
-    static func status(_ job: QueueJob) -> String {
-        switch job.state {
-        case .queued: "Waiting"
-        case .running(let stage): stage.title
-        case .completed: "Completed"
-        case .failed: "Failed"
-        case .canceled: "Canceled"
-        case .interrupted(let interruption):
-            switch interruption.kind {
-            case .stopped: "Interrupted"
-            case .stillRunning: "Interrupted · FFmpeg still running"
-            case .outputFound: "Interrupted · converted file found"
-            }
-        }
-    }
-
+extension JobSummary {
     @ViewBuilder
     static func icon(_ job: QueueJob) -> some View {
         switch job.state {
@@ -64,35 +34,14 @@ enum JobSummary {
         case .interrupted: Image(systemName: "exclamationmark.arrow.circlepath").foregroundStyle(.orange)
         }
     }
+}
 
-    /// "Encoding clip.mp4 · 42% · about 1 min left" (specification section 4.2).
-    static func long(_ job: QueueJob, status: EncodingStatus?, stalled: Int?, pass: (number: Int, count: Int)? = nil) -> String {
-        if case .running(.encoding) = job.state, status == nil, let pass, pass.count > 1 {
-            return "Encoding \(job.plan.outputFileName) · Pass \(pass.number) of \(pass.count)"
-        }
-        let name = job.plan.outputFileName
-        switch job.state {
-        case .queued: return "\(name) is waiting"
-        case .running(.encoding):
-            var parts = ["Encoding \(name)"]
-            if let status, status.passCount > 1 { parts.append("Pass \(status.pass) of \(status.passCount)") }
-            if let fraction = status?.estimate.fraction { parts.append(fraction.formatted(.percent.precision(.fractionLength(0)))) }
-            if let remaining = status?.estimate.remainingSeconds { parts.append(remainingText(remaining)) }
-            if let stalled { parts.append("no progress for \(stalled) s, still working") }
-            return parts.joined(separator: " · ")
-        case .running(let stage): return "\(stage.title) \(name)…"
-        case .completed(let output): return "Saved \(output.fileName)"
-        case .failed(let failure): return "Conversion failed: \(failure.message)"
-        case .canceled: return "Conversion of \(name) canceled"
-        case .interrupted: return "Conversion of \(name) was interrupted"
-        }
-    }
-
-    static func remainingText(_ seconds: Double) -> String {
-        if seconds < 60 { return "less than a minute left" }
-        let minutes = Int((seconds / 60).rounded())
-        guard minutes >= 60 else { return "about \(minutes) min left" }
-        return "about \(minutes / 60) hr" + (minutes % 60 == 0 ? "" : " \(minutes % 60) min") + " left"
+extension JobController {
+    /// SwiftUI `onMove` within the waiting jobs.
+    func moveQueued(from offsets: IndexSet, to destination: Int) {
+        var order = queued.map(\.id)
+        order.move(fromOffsets: offsets, toOffset: destination)
+        Task { await queue.reorder(order) }
     }
 }
 
@@ -152,7 +101,7 @@ struct ActivityBar: View {
         .background(.bar)
         .accessibilityElement(children: .contain)
         .accessibilityIdentifier("activityBar")
-        .confirmationDialog(cancelTitle, isPresented: Binding(
+        .confirmationDialog(jobs.cancelTitle, isPresented: Binding(
             get: { jobs.pendingCancellation != nil },
             set: { if !$0 { jobs.pendingCancellation = nil } }
         ), presenting: jobs.pendingCancellation) { targets in
@@ -161,28 +110,17 @@ struct ActivityBar: View {
             }
             Button("Keep Converting", role: .cancel) {}
         } message: { _ in
-            Text("The unfinished file will be removed. Your original video is not affected.")
+            Text(JobController.cancelMessage)
         }
-        .confirmationDialog(discardTitle, isPresented: Binding(
+        .confirmationDialog(jobs.discardTitle, isPresented: Binding(
             get: { jobs.pendingDiscard != nil },
             set: { if !$0 { jobs.pendingDiscard = nil } }
         ), presenting: jobs.pendingDiscard) { discard in
             Button(discard.retries ? "Delete and Retry" : "Delete", role: .destructive) { jobs.discardHeld(discard) }
             Button("Keep", role: .cancel) {}
         } message: { _ in
-            Text("It is larger than the target size and hasn't been saved. To save it, choose Save Larger File in its details. Your original video is not affected.")
+            Text(JobController.discardMessage)
         }
-    }
-
-    private var discardTitle: String {
-        let ids = model.jobs.pendingDiscard?.jobIDs ?? []
-        guard ids.count == 1, let job = model.jobs.job(ids[0]) else { return "Delete \(ids.count) converted files?" }
-        return "Delete the converted file “\(job.plan.outputFileName)”?"
-    }
-
-    private var cancelTitle: String {
-        guard let targets = model.jobs.pendingCancellation, let first = targets.first else { return "Cancel Conversion?" }
-        return targets.count == 1 ? "Cancel converting “\(first.name)”?" : "Cancel \(targets.count) conversions?"
     }
 
     @ViewBuilder
@@ -301,9 +239,9 @@ struct JobDetailView: View {
         case .queued:
             Section("Waiting") {
                 let position = (jobs.queued.firstIndex { $0.id == job.id } ?? 0) + 1
-                Text(jobs.paused ? "The queue is paused. This conversion is number \(position) in line."
-                                 : position <= jobs.maximumRunning - jobs.running.count ? "Starting…" : "Waiting for earlier conversions to finish (number \(position) in line).")
-                Text("These settings were frozen when the conversion was added. Changing the video's settings now makes a new conversion.")
+                Text(jobs.paused ? Wording.paused(position: position)
+                                 : position <= jobs.maximumRunning - jobs.running.count ? "Starting…" : Wording.waiting(position: position))
+                Text(Wording.frozenSettings)
                     .secondaryNote()
                 HStack {
                     Button("Move Up") { jobs.move(job.id, by: -1) }.disabled(!jobs.canMove(job.id, by: -1))
@@ -335,15 +273,15 @@ struct JobDetailView: View {
                 LabeledContent("File size", value: Format.bytes(output.size))
                 if let duration = output.duration { LabeledContent("Length", value: Format.duration(duration)) }
                 if output.renamedForCollision {
-                    Text("Another file already had the planned name, so this one was saved under a new name.")
+                    Text(Wording.renamed)
                         .foregroundStyle(.secondary)
                 }
                 if let target = output.exceededTargetBytes {
-                    Text("Saved at your request although it is larger than the \(TargetSizeBudget.describe(target)) target.")
+                    Text(Wording.exceeds(target: target))
                         .foregroundStyle(.secondary)
                 }
                 if output.cancelArrivedDuringPublication {
-                    Text("The conversion had already finished when it was canceled, so the file was kept.")
+                    Text(Wording.finishedBeforeCancel)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
@@ -364,8 +302,8 @@ struct JobDetailView: View {
                     .accessibilityLabel(failure.message)
                     .accessibilityIdentifier("failureMessage")
                 Text(failure.recovery).foregroundStyle(.secondary)
-                Text(failure.held == nil ? "No output was saved. Your source video was not changed."
-                                         : "The larger file is kept privately until you decide. Your source video was not changed.")
+                Text(failure.held == nil ? Wording.nothingSaved
+                                         : Wording.resultHeld)
                     .foregroundStyle(.secondary)
                 if let held = failure.held {
                     HStack {
@@ -373,7 +311,7 @@ struct JobDetailView: View {
                         .disabled(working)
                         .accessibilityIdentifier("saveLargerButton")
                         Button("Retry Smaller") { model.retrySmaller(job.id) }
-                            .help("Converts again at a lower bitrate based on the \(TargetSizeBudget.describe(held.bytes)) result, and deletes that result")
+                            .help(Wording.retrySmaller(than: held))
                             .accessibilityIdentifier("retrySmallerButton")
                         Button("Discard") { jobs.discardHeld(.init(jobIDs: [job.id], retries: false)) }
                     }
@@ -398,13 +336,13 @@ struct JobDetailView: View {
             }
             Section {
                 DisclosureGroup("Details") { DiagnosticsView(diagnostics: failure.diagnostics) }
-                Button("Copy Details") { FinderActions.copyText(failureReport(failure)) }
-                    .help("Copy the problem, its details, and the FFmpeg command for troubleshooting")
+                Button("Copy Details") { FinderActions.copyText(JobSummary.failureReport(job, failure)) }
+                    .help(Wording.copyDetails)
                     .accessibilityIdentifier("copyDetailsButton")
             }
         case .canceled:
             Section("Canceled") {
-                Text("The conversion was canceled and its unfinished file was removed.")
+                Text(Wording.canceled)
                 HStack {
                     Button("Retry") { jobs.retry(job.id) }
                     Button("Remove from List") { jobs.remove(job.id) }
@@ -421,7 +359,7 @@ struct JobDetailView: View {
         Section("Interrupted") {
             switch interruption.kind {
             case .stopped:
-                Text("Conversion was interrupted. Restart from the beginning.")
+                Text(Wording.interrupted)
                     .accessibilityIdentifier("interruptionMessage")
                 Text(interruption.detail).foregroundStyle(.secondary)
                 HStack {
@@ -430,22 +368,22 @@ struct JobDetailView: View {
                     Button("Remove from List") { jobs.remove(job.id) }
                 }
             case .stillRunning:
-                Text("Trimcode stopped while converting, and its FFmpeg process may still be running.")
+                Text(Wording.maybeStillRunning)
                     .accessibilityIdentifier("interruptionMessage")
                 Text(interruption.detail).foregroundStyle(.secondary)
                 HStack {
                     Button("Check Again") { jobs.recheck() }
                         .accessibilityIdentifier("checkAgainButton")
                     Button("Retry") { jobs.retry(job.id) }
-                        .help("Starts again in a new folder; the earlier files are not touched.")
+                        .help(Wording.retryKeepsFiles)
                 }
             case .outputFound:
-                Text("The conversion had finished before Trimcode stopped.")
+                Text(Wording.finishedBeforeStop)
                     .accessibilityIdentifier("interruptionMessage")
                 if let path = interruption.outputPath {
                     LabeledContent("File", value: path).textSelection(.enabled)
                 }
-                Text("Keep it after a final check, or remove this entry; the file itself is never deleted.")
+                Text(Wording.keepOrRemove)
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("Keep This File") { whileWorking { await model.adopt(job.id) } }
@@ -459,22 +397,6 @@ struct JobDetailView: View {
                 }
             }
         }
-    }
-
-    /// Everything the failed job's page shows, as plain text.
-    private func failureReport(_ failure: JobFailure) -> String {
-        let d = failure.diagnostics
-        var lines = ["Status: Failed", "Source: \(job.plan.source.path)", "Settings: \(job.plan.summary)"]
-        if let video = job.plan.video { lines.append("Size: \(video.width) × \(video.height)") }
-        lines += ["Attempts: \(job.attempts.count)", "", failure.message, failure.recovery, "",
-                  "Stage: \(d.stage.title)", "Attempt: \(d.attemptID)"]
-        if let status = d.exitStatus { lines.append("Exit: \(status)") }
-        if let version = d.toolVersion { lines.append("FFmpeg: \(version)") }
-        lines += d.mismatches.map { "• \($0)" }
-        if !d.cleanup.isEmpty { lines.append("Cleanup: \(d.cleanup)") }
-        if !d.arguments.isEmpty { lines += ["", d.displayCommand] }
-        if !d.standardErrorTail.isEmpty { lines += ["", d.standardErrorTail] }
-        return lines.joined(separator: "\n")
     }
 
     private func locate() {
@@ -516,7 +438,7 @@ struct RecoveryNotesView: View {
             } header: {
                 Text("After Restart")
             } footer: {
-                Text("Files that were not certainly created by Trimcode are never deleted.")
+                Text(Wording.recovery)
             }
             Section {
                 Button("Dismiss") {

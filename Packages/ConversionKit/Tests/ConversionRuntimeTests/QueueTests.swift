@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -233,9 +237,13 @@ struct QueueTests {
             async let finished: Void = factory.attempts[0].release()
             async let stopped: Void = queue.shutdown()
             _ = await (finished, stopped)
+            // On a busy computer A can finish before quit begins. Then B started rightly, and quit canceled it.
+            let started = factory.attempts.count
             try await Task.sleep(for: .milliseconds(30))
-            #expect(factory.attempts.count == 1)
-            #expect(await queue.state(b.id) == .queued)
+            #expect(factory.attempts.count == started)
+            if started == 1 {
+                #expect(await queue.state(b.id) == .queued)
+            } else if case .canceled? = await queue.state(b.id) {} else { Issue.record("B was canceled before shutdown returned") }
             #expect(await queue.hasActiveJob == false)
         }
     }
@@ -355,6 +363,22 @@ struct QueueTests {
     }
 
     // MARK: Persistence
+
+    /// Wrong permissions after a restore, say. An empty queue must not replace the file.
+    @Test func aFileThatCannotBeReadIsKeptAndReported() async throws {
+        let scratch = try Scratch()
+        let directory = scratch.root.appending(path: "Support")
+        let queue = QueueStore(directory: directory), presets = PresetStore(directory: directory)
+        #expect(queue.load().notes.isEmpty && presets.load().note == nil, "no file yet is no problem")
+        try queue.save(QueueSnapshot(jobs: [], paused: true))
+        try presets.save([])
+        for file in [queue.file, presets.file] {
+            try FileManager.default.setAttributes([.posixPermissions: 0], ofItemAtPath: file.path(percentEncoded: false))
+        }
+        #expect(queue.load().notes.count == 1 && presets.load().note != nil)
+        let kept = try FileManager.default.contentsOfDirectory(atPath: directory.path(percentEncoded: false)).sorted()
+        #expect(kept.count == 2 && kept[0].hasPrefix("Presets-unreadable-") && kept[1].hasPrefix("Queue-unreadable-"))
+    }
 
     @Test func corruptNewerAndPartlyUnreadableQueueFilesAreReportedAndKept() throws {
         let scratch = try Scratch()
@@ -479,7 +503,8 @@ struct QueueTests {
         await eventually { if case .completed? = await queue.state(b.id) { true } else { false } }
     }
 
-    @Test func manualRelinkPersistsTheReplacementBookmark() async throws {
+    @Test(.disabled(if: isLinux, "Linux Foundation has no bookmarks"))
+    func manualRelinkPersistsTheReplacementBookmark() async throws {
         let scratch = try Scratch()
         let (queue, source) = try setup(scratch, factory: AttemptFactory())
         await queue.start()
@@ -501,7 +526,8 @@ struct QueueTests {
         #expect(relocated.plan.source.fileName == "moved.mp4")
     }
 
-    @Test func movedSourceIsFoundThroughItsBookmarkButAChangedOneIsNot() throws {
+    @Test(.disabled(if: isLinux, "Linux Foundation has no bookmarks"))
+    func movedSourceIsFoundThroughItsBookmarkButAChangedOneIsNot() throws {
         let scratch = try Scratch()
         let source = scratch.path("clip.mp4")
         try Data("video bytes".utf8).write(to: URL(filePath: source))

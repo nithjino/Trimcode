@@ -12,8 +12,6 @@ struct LaunchOptions: Sendable {
     var outputDirectory: String?
     /// `-VCWindowSize <W>x<H>`: resize the workspace content after launch (screenshot tests).
     var windowSize: CGSize?
-    /// `-VCFeasibilityReport </abs/path.json>`: write the feasibility report, then quit.
-    var feasibilityReportPath: String?
     /// `-VCSimulateMissingTools YES`: search no locations, exercising the missing-tools state.
     var simulateMissingTools = false
     /// `-VCExplicitFFmpeg </abs> -VCExplicitFFprobe </abs>`: use this pair in memory only.
@@ -48,7 +46,6 @@ struct LaunchOptions: Sendable {
             let parts = size.split(separator: "x").compactMap { Double($0) }
             if parts.count == 2 { options.windowSize = CGSize(width: parts[0], height: parts[1]) }
         }
-        options.feasibilityReportPath = values["VCFeasibilityReport"]?.last.flatMap { $0.hasPrefix("/") ? $0 : nil }
         options.simulateMissingTools = ["YES", "1", "true"].contains(values["VCSimulateMissingTools"]?.last ?? "")
         options.previewCacheDirectory = values["VCPreviewCache"]?.last.flatMap { $0.hasPrefix("/") ? $0 : nil }
         options.supportDirectory = values["VCSupportDirectory"]?.last.flatMap { $0.hasPrefix("/") ? $0 : nil }

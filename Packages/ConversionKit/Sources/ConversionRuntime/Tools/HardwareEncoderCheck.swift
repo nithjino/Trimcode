@@ -2,7 +2,7 @@ import ConversionCore
 import Foundation
 
 /// Runtime smoke tests for hardware encoders (specification section 8.2): a listed VideoToolbox
-/// encoder is offered only after a tiny generated encode succeeds with the same profile
+/// or VAAPI encoder is offered only after a tiny generated encode succeeds with the same profile
 /// arguments a real export uses. Results are cached per tool identity and encoder; a new
 /// FFmpeg, or Check Again, tests again.
 public actor HardwareEncoderCheck {
@@ -47,14 +47,22 @@ public actor HardwareEncoderCheck {
         return status
     }
 
-    /// Half a second of generated 256×144 video through the encoder into the null muxer.
+    #if os(Linux)
+    private static let testSize = "640x360" // Some graphics cards refuse very small pictures.
+    #else
+    private static let testSize = "256x144"
+    #endif
+
+    /// Half a second of generated video through the encoder into the null muxer.
     static func smokeTest(_ profile: VideoEncoderProfile, ffmpegPath: String, runner: ProcessRunner, timeout: Duration) async -> HardwareStatus {
         guard let encoder = profile.arguments(rateControl: .averageBitrate(bitsPerSecond: profile.defaultBitrate),
                                               speed: profile.defaultSpeed, container: .mp4) else {
             return .unusable(reason: "its settings could not be prepared.")
         }
-        let arguments = FFmpegArguments.quietHeader + ["-protocol_whitelist", "file,pipe", "-f", "lavfi", "-i", "testsrc2=size=256x144:rate=30:duration=0.5"]
-            + encoder + ["-an", "-f", "null", "-"]
+        let source = "testsrc2=size=\(testSize):rate=30:duration=0.5"
+        let arguments = FFmpegArguments.quietHeader + profile.deviceArguments
+            + ["-protocol_whitelist", "file,pipe", "-f", "lavfi", "-i", source]
+            + (profile.uploadFilter(hdr: false).map { ["-filter:v", VideoFilter.chain([$0])] } ?? []) + encoder + ["-an", "-f", "null", "-"]
         let request = ProcessRequest(executable: URL(filePath: ffmpegPath), arguments: arguments, timeout: timeout,
                                      standardOutputRetention: .discard, standardErrorRetention: .tail(8 << 10))
         let result: ProcessResult

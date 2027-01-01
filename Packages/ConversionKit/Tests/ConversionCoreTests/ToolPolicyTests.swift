@@ -4,8 +4,8 @@ import Testing
 @Suite("Tool search policy")
 struct ToolSearchPolicyTests {
     @Test func knownLocationsPrecedeInheritedPATH() {
-        let dirs = ToolSearchPolicy().candidateDirectories(environmentPATH: "/custom/bin:/usr/bin")
-        #expect(dirs == ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/custom/bin", "/usr/bin"])
+        let dirs = ToolSearchPolicy().candidateDirectories(environmentPATH: "/custom/bin:/bin")
+        #expect(dirs == ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin", "/custom/bin", "/bin"])
     }
 
     @Test func ignoresEmptyRelativeAndCurrentDirectoryEntries() {
@@ -15,7 +15,7 @@ struct ToolSearchPolicyTests {
 
     @Test func deduplicatesAfterLexicalNormalization() {
         let dirs = ToolSearchPolicy().candidateDirectories(environmentPATH: "/opt/homebrew/bin/:/opt//homebrew/./bin:/usr/local/lib/../bin")
-        #expect(dirs == ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin"])
+        #expect(dirs == ["/opt/homebrew/bin", "/usr/local/bin", "/opt/local/bin", "/usr/bin"])
     }
 
     @Test func sparseLaunchdPATHStillFindsKnownLocations() {

@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// User-chosen absolute executable paths. A broken explicit selection is reported as an error;
@@ -34,7 +38,7 @@ public enum ToolProblem: Sendable, Hashable, Codable {
     case wrongArchitecture(path: String)
     case badExecutableFormat(path: String)
     case launchFailed(path: String, message: String)
-    /// dyld could not load a library the tool links (typically a broken package-manager install).
+    /// The system could not load a library the tool links (typically a broken package-manager install).
     case missingLibrary(path: String, diagnosticExcerpt: String)
     /// Killed by the system before it answered (code-signing or policy enforcement, for example).
     case killedBySystem(path: String, signal: Int32, diagnosticExcerpt: String)
@@ -48,12 +52,12 @@ public enum ToolProblem: Sendable, Hashable, Codable {
         case .notFound: "Not found in the usual installation locations."
         case .notAbsolute: "The selected location is not an absolute file path."
         case .notExecutable: "The selected file is not an executable program."
-        case .permissionDenied: "macOS did not allow the program to run."
-        case .wrongArchitecture: "The program is built for a different kind of Mac."
-        case .badExecutableFormat: "The file is not a program this Mac can run."
+        case .permissionDenied: "\(PlatformText.system) did not allow the program to run."
+        case .wrongArchitecture: "The program is built for a different kind of \(PlatformText.computer)."
+        case .badExecutableFormat: "The file is not a program this \(PlatformText.computer) can run."
         case .launchFailed: "The program could not be started."
         case .missingLibrary: "The program is missing a library it needs. The installation may be incomplete."
-        case .killedBySystem: "macOS stopped the program as soon as it started."
+        case .killedBySystem: "\(PlatformText.system) stopped the program as soon as it started."
         case .nonzeroExit: "The program reported an error when asked for its version."
         case .notFFmpegOutput: "The program did not identify itself as expected."
         case .timedOut: "The program did not respond in time."
@@ -64,11 +68,11 @@ public enum ToolProblem: Sendable, Hashable, Codable {
     public var recovery: String {
         switch self {
         case .notFound:
-            "Install FFmpeg (for example with Homebrew), then choose Check Again, or choose Locate Tools… if it is installed elsewhere."
+            "\(PlatformText.installFFmpeg) or choose Locate Tools… if it is installed elsewhere."
         case .missingLibrary:
             "Reinstall or repair FFmpeg with the tool you installed it with, then choose Check Again."
         case .wrongArchitecture, .badExecutableFormat:
-            "Install an FFmpeg build for Apple silicon, then choose Check Again."
+            "Install an FFmpeg build for \(PlatformText.processor), then choose Check Again."
         case .permissionDenied, .killedBySystem:
             "Check the program's permissions and security settings, or choose another installation."
         default:
@@ -230,6 +234,9 @@ public struct ToolDiscovery: Sendable {
         switch result.termination {
         case .exited(0):
             break
+        // Linux's loader starts, finds a library missing, and exits; dyld aborts (below).
+        case .exited(127) where stderr.contains("error while loading shared libraries"):
+            return .problem(.missingLibrary(path: path, diagnosticExcerpt: Self.excerpt(stderr)))
         case .exited(let status):
             return .problem(.nonzeroExit(path: path, status: status, diagnosticExcerpt: Self.excerpt(stderr)))
         case .signaled(let signal):

@@ -21,15 +21,15 @@ public enum OutputNaming {
 
     /// `<stem>-converted.<extension>`.
     public static func defaultFileName(sourceFileName: String, fileExtension: String) -> String {
-        "\(stem(of: sourceFileName))-converted.\(fileExtension)"
+        "\(usableStem(of: sourceFileName))-converted.\(fileExtension)"
     }
 
     /// Transcribed subtitles next to the converted video: `clip.srt` (D56).
-    public static func subtitleFileName(sourceFileName: String) -> String { "\(stem(of: sourceFileName)).srt" }
+    public static func subtitleFileName(sourceFileName: String) -> String { "\(usableStem(of: sourceFileName)).srt" }
 
     /// A saved frame's name: `clip-frame-1-05.250.png` for 1:05.250 (D33).
     public static func frameFileName(sourceFileName: String, time: MediaTime) -> String {
-        "\(stem(of: sourceFileName))-frame-\(Timecode.format(time).replacing(":", with: "-")).png"
+        "\(usableStem(of: sourceFileName))-frame-\(Timecode.format(time).replacing(":", with: "-")).png"
     }
 
     /// The `n`th candidate for a reservation: `name.mp4`, `name-2.mp4`, `name-3.mp4`, …
@@ -53,6 +53,15 @@ public enum OutputNaming {
         // Leave room for a collision suffix within the 255-byte APFS/HFS+ name limit.
         if name.utf8.count > 240 { return .invalid(reason: "The file name is too long.") }
         return name == trimmed ? .valid(name) : .adjusted(name)
+    }
+
+    /// A source's name as the start of a new one that `normalizedFileName` accepts: Linux allows colons
+    /// and control characters, a leading dot would hide the file, and a suffix must still fit.
+    static func usableStem(of sourceFileName: String) -> String {
+        let scalars = stem(of: sourceFileName).unicodeScalars.map { $0 == ":" || $0.value < 0x20 ? "-" : $0 }
+        var name = String(String(String.UnicodeScalarView(scalars)).drop { $0 == "." || $0 == " " })
+        while name.utf8.count > 220 { name.removeLast() }
+        return name.isEmpty ? "video" : name
     }
 
     static func stem(of fileName: String) -> String {

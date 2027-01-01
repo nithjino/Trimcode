@@ -154,9 +154,9 @@ final class WorkspaceUITests: VCUITestCase {
         // ⇧-click selects the range; ⌘-click takes one row back out of it.
         row(0).click()
         XCUIElement.perform(withKeyModifiers: .shift) { row(2).click() }
-        XCTAssertTrue(app.staticTexts["3 Items Selected"].waitForExistence(timeout: 5), "⇧-click selects rows 0 through 2")
+        XCTAssertTrue(app.staticTexts["3 Videos Selected"].waitForExistence(timeout: 5), "⇧-click selects rows 0 through 2")
         XCUIElement.perform(withKeyModifiers: .command) { row(1).click() }
-        XCTAssertTrue(app.staticTexts["2 Items Selected"].waitForExistence(timeout: 5), "⌘-click deselects the middle row")
+        XCTAssertTrue(app.staticTexts["2 Videos Selected"].waitForExistence(timeout: 5), "⌘-click deselects the middle row")
         attach(app, "multi-select-two-sources")
 
         // An unselected row's menu acts on that row alone.
@@ -175,7 +175,7 @@ final class WorkspaceUITests: VCUITestCase {
         // Delete removes every selected source.
         row(0).click()
         XCUIElement.perform(withKeyModifiers: .command) { row(1).click() }
-        XCTAssertTrue(app.staticTexts["2 Items Selected"].waitForExistence(timeout: 5))
+        XCTAssertTrue(app.staticTexts["2 Videos Selected"].waitForExistence(timeout: 5))
         app.typeKey(.delete, modifierFlags: [])
         wait(5, "Delete removes both selected sources") { rows.count == 0 }
     }
@@ -349,7 +349,9 @@ final class WorkspaceUITests: VCUITestCase {
         XCTAssertTrue(videoCodec.waitForExistence(timeout: 5), "File Info pane")
         XCTAssertTrue(text(videoCodec).contains("H.264"), text(videoCodec))
         XCTAssertTrue(text(app.descendants(matching: .any)["fileInfoAudioChannels"].firstMatch).contains("Mono"))
-        XCTAssertTrue(text(app.descendants(matching: .any)["fileInfoAudioBitrate"].firstMatch).contains("97 kb/s"), "96,882 b/s rounded")
+        // The fixture's exact bitrate depends on the FFmpeg that made it (94 or 97 kb/s so far).
+        let bitrate = text(app.descendants(matching: .any)["fileInfoAudioBitrate"].firstMatch)
+        XCTAssertNotNil(bitrate.range(of: #"\b9\d kb/s"#, options: .regularExpression), bitrate)
         attach(app, "d21-file-info")
 
         let settings = app.radioButtons["Settings"].exists ? app.radioButtons["Settings"] : app.buttons["Settings"]

@@ -50,25 +50,13 @@ struct ExternalToolIntegrationTests {
         #expect(try await help("no_such_encoder") == nil)
     }
 
-    @Test func boundedLavfiProbeReturnsJSONStreams() async throws {
-        let selection = try #require(ExternalTools.selection)
-        let service = await service(explicit: selection)
-        let snapshot = await service.validatedSnapshot()
-        let report = await FeasibilityCheck.run(snapshot: snapshot, runner: runner)
-        #expect(await service.discoveries == 1)
-        let probe = try #require(report.probe)
-        #expect(probe.succeeded, "probe: \(probe)")
-        #expect(probe.streamCodecs.count == 1)
-        #expect(report.capabilities?.available == true)
-    }
-
     @Test func symlinkedToolsInCustomLocationWithSpaces() async throws {
         let selection = try #require(ExternalTools.selection)
         let scratch = try Scratch()
         try scratch.symlink("My Tools ü/ffmpeg", to: selection.ffmpegPath)
         try scratch.symlink("My Tools ü/ffprobe", to: selection.ffprobePath)
         let report = await ToolDiscovery(runner: runner, policy: .none,
-                                         environmentPATH: "/usr/bin:/bin:" + scratch.path("My Tools ü")).discover()
+                                         environmentPATH: "/nonexistent/bin:" + scratch.path("My Tools ü")).discover()
         #expect(report.isReady && report.pairing == .sibling)
     }
 
@@ -95,6 +83,29 @@ struct ExternalToolIntegrationTests {
         #expect(await processIsGone(result.processID))
         #expect(runner.liveProcessIDs.isEmpty)
     }
+
+    #if os(Linux)
+    /// Linux sets priority per thread: every thread FFmpeg starts must have inherited it.
+    @Test func lowPriorityReachesEveryFFmpegThread() async throws {
+        let selection = try #require(ExternalTools.selection)
+        let handle = try runner.launch(ProcessRequest(
+            executable: URL(filePath: selection.ffmpegPath),
+            arguments: ["-hide_banner", "-nostdin", "-nostats", "-progress", "pipe:1", "-v", "error",
+                        "-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30:duration=600", "-c:v", "libx264", "-f", "null", "-"],
+            lowPriority: true
+        ))
+        defer { handle.cancel() }
+        for await event in handle.events {
+            if case .standardOutput(let data) = event, text(data).contains("progress=") { break }
+        }
+        let tasks = "/proc/\(handle.processID)/task"
+        let priorities = try FileManager.default.contentsOfDirectory(atPath: tasks).compactMap { thread -> String? in
+            guard let stat = try? String(contentsOfFile: "\(tasks)/\(thread)/stat", encoding: .utf8), let end = stat.lastIndex(of: ")") else { return nil }
+            return String(stat[stat.index(after: end)...].split(separator: " ")[16]) // Field 19: nice.
+        }
+        #expect(priorities.count > 3 && Set(priorities) == ["10"], "\(priorities)")
+    }
+    #endif
 
     @Test func probesGeneratedFixtureWithHostileFilename() async throws {
         let selection = try #require(ExternalTools.selection)

@@ -24,6 +24,14 @@ public struct QueueJob: Sendable, Hashable, Codable, Identifiable {
     public let settings: ConversionDraft.Settings
     /// Finds the source after it was moved (file bookmark; unsandboxed, so not security-scoped).
     public var sourceBookmark: Data?
+    /// `nil` on Linux, where Foundation has no bookmarks.
+    public static func bookmark(_ url: URL) -> Data? {
+        #if os(Linux)
+        nil
+        #else
+        try? url.bookmarkData()
+        #endif
+    }
     public internal(set) var state: State
     /// Every attempt this job has started, oldest first. Retries add a new one.
     public internal(set) var attempts: [String]
@@ -161,7 +169,14 @@ public struct QueueStore: Sendable {
     }
 
     public func load() -> Loaded {
-        guard var data = try? Data(contentsOf: file) else { return Loaded(jobs: [], paused: false, notes: []) }
+        var data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return Loaded(jobs: [], paused: false, notes: [])
+        } catch {
+            data = Data() // Not readable now: set aside below like a damaged file, never overwritten.
+        }
         // Migrations run oldest first. A job that can't be read is left out without losing the others.
         if let version = (try? JSONDecoder().decode(SchemaVersion.self, from: data))?.schemaVersion, version < QueueSnapshot.currentSchemaVersion,
            let migrated = Self.migrate(data) {

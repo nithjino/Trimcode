@@ -275,6 +275,57 @@ struct EditingIntegrationTests: IntegrationSuite {
         #expect(match > 30 && match > neighbor + 3, "sample time 0 = edited 0.4 s")
     }
 
+    /// What Set Start promises: the frame on screen is the first frame of the export.
+    @Test func stillsInALongGOPFileMatchTheFirstFrameOfATrimThere() async throws {
+        let scratch = try Scratch()
+        let path = scratch.path("long-gop.mp4")
+        let made = try await ffmpeg(["-hide_banner", "-v", "error", "-f", "lavfi", "-i", "testsrc2=size=320x240:rate=30:duration=20",
+                                     "-c:v", "libx264", "-g", "600", "-keyint_min", "600", "-sc_threshold", "0", "-bf", "3",
+                                     "-pix_fmt", "yuv420p", "file:" + path])
+        try #require(made.succeeded, "\(text(made.standardError))")
+        let source = try await MediaInspector(runner: runner).inspect(path: path, ffprobePath: tools.ffprobePath, assetID: "long-gop")
+        let video = try #require(source.videoStreams.first?.video)
+        func still(_ milliseconds: Int, _ name: String) async throws -> String {
+            let out = scratch.path(name + ".png")
+            let arguments = try #require(PreviewArguments.sourceStill(sourcePath: path, videoStreamIndex: 0, video: video,
+                                                                      at: MediaTime(value: Int64(milliseconds), timescale: 1000)!, outputPath: out))
+            #expect(try await ffmpeg(arguments).succeeded)
+            return out
+        }
+        for position in (0..<20).map({ _ in Int.random(in: 100...19_000) }) {
+            let start = MediaTime(value: Int64(position), timescale: 1000)!
+            let export = try await export(path: path, name: "trim-\(position)",
+                                          EditRecipe(trim: TimeRange(start: start, end: MediaTime(value: Int64(position + 200), timescale: 1000)!)), in: scratch)
+            let first = try await frame(export.path, at: "0", into: scratch, name: "first-\(position)")
+            let match = try await psnr(first, try await still(position, "still-\(position)"))
+            let before = try await psnr(first, try await still(position - 34, "before-\(position)"))
+            let after = try await psnr(first, try await still(position + 34, "after-\(position)"))
+            #expect(match > 30 && match > before + 3 && match > after + 3, "at \(position) ms: \(match) dB, neighbors \(before) and \(after)")
+        }
+    }
+
+    /// The crop box is drawn over the upright still, so it must cut that same area.
+    @Test func cropOfARotatedPhoneVideoCutsTheAreaShown() async throws {
+        let scratch = try Scratch()
+        let crop = CropRect(x: 40, y: 60, width: 120, height: 200)
+        let export = try await export("portrait-rotation", EditRecipe(crop: crop), in: scratch)
+        let video = try #require(export.source.videoStreams.first?.video)
+        let whole = scratch.path("whole.png")
+        let still = try #require(PreviewArguments.sourceStill(sourcePath: export.source.source.path, videoStreamIndex: 0, video: video,
+                                                              at: .zero, outputPath: whole))
+        #expect(try await ffmpeg(still).succeeded)
+        let first = try await frame(export.path, at: "0", into: scratch, name: "out")
+        func area(x: Int, y: Int) async throws -> Double {
+            let path = scratch.path("area-\(x)-\(y).png")
+            #expect(try await ffmpeg(["-hide_banner", "-v", "error", "-noautorotate", "-i", "file:" + whole, "-vf", "crop=120:200:\(x):\(y)",
+                                      "-update", "1", "file:" + path]).succeeded)
+            return try await psnr(first, path)
+        }
+        let match = try await area(x: 40, y: 60)
+        let shifted = max(try await area(x: 42, y: 60), try await area(x: 40, y: 62))
+        #expect(match > 30 && match > shifted + 3, "\(match) dB, \(shifted) dB two pixels off")
+    }
+
     @Test(arguments: [VideoFilter.denoise(.strong), .deinterlace, .frameRate(Rational(12, 1)!)])
     func temporalStillsMatchTheFullFilterGraph(_ filter: VideoFilter) async throws {
         let scratch = try Scratch()

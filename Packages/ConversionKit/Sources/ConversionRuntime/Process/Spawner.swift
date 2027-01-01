@@ -1,4 +1,9 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import CLinux
+import Glibc
+#endif
 
 /// A spawned child: its PID (also its process group ID) and the parent's read ends.
 struct SpawnedChild: Sendable {
@@ -27,35 +32,46 @@ enum Spawner {
 
         var output: [Int32] = [-1, -1]
         var error: [Int32] = [-1, -1]
-        guard pipe(&output) == 0 else { throw failure(.resourceExhausted, errno) }
-        guard pipe(&error) == 0 else {
+        guard closeOnExecPipe(&output) else { throw failure(.resourceExhausted, errno) }
+        guard closeOnExecPipe(&error) else {
             let code = errno
             close(output[0]); close(output[1])
             throw failure(.resourceExhausted, code)
         }
         let all = output + error
         func closeAll() { for fd in all { close(fd) } }
-        // Close-on-exec everywhere: only the explicit dup2 targets reach this child, and no
-        // concurrently spawned process can inherit these descriptors.
-        for fd in all { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
 
+        #if os(Linux)
+        var actions = posix_spawn_file_actions_t()
+        var attributes = posix_spawnattr_t()
+        #else
         var actions: posix_spawn_file_actions_t? = nil
+        var attributes: posix_spawnattr_t? = nil
+        #endif
         posix_spawn_file_actions_init(&actions)
         defer { posix_spawn_file_actions_destroy(&actions) }
         posix_spawn_file_actions_addopen(&actions, 0, "/dev/null", O_RDONLY, 0)
         posix_spawn_file_actions_adddup2(&actions, output[1], 1)
         posix_spawn_file_actions_adddup2(&actions, error[1], 2)
         if let workingDirectory {
+            #if os(Linux)
+            posix_spawn_file_actions_addchdir_np(&actions, workingDirectory)
+            #else
             posix_spawn_file_actions_addchdir(&actions, workingDirectory)
+            #endif
         }
 
-        var attributes: posix_spawnattr_t? = nil
         posix_spawnattr_init(&attributes)
         defer { posix_spawnattr_destroy(&attributes) }
-        // CLOEXEC_DEFAULT: close every descriptor not set up above. SETPGROUP(0): the child leads
-        // its own process group, so cancellation can reach descendants and terminal signals
-        // aimed at the app do not.
-        let flags = POSIX_SPAWN_CLOEXEC_DEFAULT | POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+        // SETPGROUP(0): the child leads its own process group, so cancellation can reach
+        // descendants and terminal signals aimed at the app do not.
+        var flags = POSIX_SPAWN_SETPGROUP | POSIX_SPAWN_SETSIGMASK | POSIX_SPAWN_SETSIGDEF
+        // Close every descriptor not set up above.
+        #if os(Linux)
+        posix_spawn_file_actions_addclosefrom_np(&actions, 3)
+        #else
+        flags |= POSIX_SPAWN_CLOEXEC_DEFAULT
+        #endif
         posix_spawnattr_setflags(&attributes, Int16(flags))
         posix_spawnattr_setpgroup(&attributes, 0)
         var emptyMask = sigset_t()
@@ -67,8 +83,10 @@ enum Spawner {
             sigaddset(&defaults, signal)
         }
         posix_spawnattr_setsigdefault(&attributes, &defaults)
+        #if !os(Linux)
         // Utility, not background: background QoS keeps the child on efficiency cores only.
         if lowPriority { posix_spawnattr_set_qos_class_np(&attributes, QOS_CLASS_UTILITY) }
+        #endif
 
         let argv = ([path] + arguments).map { strdup($0) } + [nil]
         let envp = environment.sorted(by: { $0.key < $1.key }).map { strdup("\($0.key)=\($0.value)") } + [nil]
@@ -83,8 +101,25 @@ enum Spawner {
             closeAll()
             throw failure(ProcessLaunchError.classify(status), status)
         }
+        #if os(Linux)
+        // shortcut: Linux sets priority per thread, so this relies on running before FFmpeg starts
+        // its threads (it loads its libraries first); use a wrapper program if that ever fails.
+        if lowPriority { _ = setpriority(Int32(PRIO_PROCESS.rawValue), id_t(pid), 10) }
+        #endif
         close(output[1])
         close(error[1])
         return SpawnedChild(processID: pid, standardOutput: output[0], standardError: error[0])
+    }
+
+    /// Close-on-exec: only the explicit dup2 targets reach a child, and no concurrently spawned
+    /// process can inherit these descriptors.
+    private static func closeOnExecPipe(_ descriptors: inout [Int32]) -> Bool {
+        #if os(Linux)
+        return pipe2(&descriptors, O_CLOEXEC) == 0 // Atomic: GTK and GStreamer start programs too.
+        #else
+        guard pipe(&descriptors) == 0 else { return false }
+        for fd in descriptors { _ = fcntl(fd, F_SETFD, FD_CLOEXEC) }
+        return true
+        #endif
     }
 }

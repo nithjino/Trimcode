@@ -8,6 +8,7 @@ public struct ToolSearchPolicy: Sendable, Hashable {
         "/opt/homebrew/bin",
         "/usr/local/bin",
         "/opt/local/bin",
+        "/usr/bin", // Linux distributions; macOS has no FFmpeg there.
     ]
 
     public var knownDirectories: [String]

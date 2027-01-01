@@ -85,14 +85,14 @@ struct ToolchainServiceTests {
     @Test func explicitSelectionPersistsAndBrokenSelectionDoesNotFallBack() async throws {
         let scratch = try Scratch()
         try installCellar(scratch, version: "9.0.2", encoders: ["libx264"])
-        let custom = try scratch.fakeFFmpeg("Custom/ffmpeg", version: "8.0")
-        let customProbe = try scratch.fakeFFmpeg("Custom/ffprobe", kind: .ffprobe, version: "8.0")
+        let custom = try scratch.fakeFFmpeg("Custom/ffmpeg", version: "7.1")
+        let customProbe = try scratch.fakeFFmpeg("Custom/ffprobe", kind: .ffprobe, version: "7.1")
         let store = ToolConfigurationStore(suiteName: "VCTests-\(UUID().uuidString)")
 
         let service = service(known: [scratch.path("bin")], store: store)
         let explicit = await service.setExplicitSelection(ToolSelection(ffmpegPath: custom, ffprobePath: customProbe))
         #expect(explicit.discovery.pairing == .explicit)
-        #expect(explicit.discovery.ffmpeg.resolved?.versionSupport == .untested(reason: "FFmpeg 8 has not been tested with Trimcode."))
+        #expect(explicit.discovery.ffmpeg.resolved?.versionSupport == .untested(reason: "FFmpeg 7 has not been tested with Trimcode."))
 
         // A new launch reads the persisted preference.
         let relaunched = self.service(known: [scratch.path("bin")], store: store)

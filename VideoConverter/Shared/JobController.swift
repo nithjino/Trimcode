@@ -1,12 +1,10 @@
-import AppKit
 import ConversionCore
 import ConversionRuntime
 import Foundation
 import Observation
-import SwiftUI
 
 /// The main-actor view of the queue (specification sections 4.2, 9.2). The `ConversionQueue`
-/// actor owns every transition and durable write; this mirrors its updates for SwiftUI and
+/// actor owns every transition and durable write; this mirrors its updates for the views and
 /// forwards commands. Nothing here mutates a queued plan.
 @MainActor @Observable
 final class JobController {
@@ -159,13 +157,6 @@ final class JobController {
         Task { await queue.reorder(order) }
     }
 
-    /// SwiftUI `onMove` within the waiting jobs.
-    func moveQueued(from offsets: IndexSet, to destination: Int) {
-        var order = queued.map(\.id)
-        order.move(fromOffsets: offsets, toOffset: destination)
-        Task { await queue.reorder(order) }
-    }
-
     func canMove(_ id: String, by offset: Int) -> Bool {
         let order = queued.map(\.id)
         guard let index = order.firstIndex(of: id) else { return false }
@@ -187,6 +178,21 @@ final class JobController {
     func shutdown() async {
         await queue.shutdown()
     }
+
+    // MARK: Questions
+
+    var cancelTitle: String {
+        guard let targets = pendingCancellation, let first = targets.first else { return "Cancel Conversion?" }
+        return targets.count == 1 ? "Cancel converting “\(first.name)”?" : "Cancel \(targets.count) conversions?"
+    }
+    static let cancelMessage = "The unfinished file will be removed. Your original video is not affected."
+
+    var discardTitle: String {
+        let ids = pendingDiscard?.jobIDs ?? []
+        guard ids.count == 1, let job = job(ids[0]) else { return "Delete \(ids.count) converted files?" }
+        return "Delete the converted file “\(job.plan.outputFileName)”?"
+    }
+    static let discardMessage = "It is larger than the target size and hasn't been saved. To save it, choose Save Larger File in its details. Your original video is not affected."
 
     // MARK: Updates
 
@@ -220,7 +226,7 @@ final class JobController {
             case .pass(let id, let number, let count):
                 passes[id] = (number, count)
                 progress[id] = nil // Each pass reports its own progress from zero.
-                AccessibilityNotification.Announcement("Pass \(number) of \(count).").post()
+                AppFeedback.announce("Pass \(number) of \(count).")
             case .notes(let notes):
                 recoveryNotes.append(contentsOf: notes.filter { !recoveryNotes.contains($0) })
             }
@@ -277,15 +283,15 @@ final class JobController {
         case .canceled: "Conversion of \(name) canceled."
         case .queued, .interrupted: nil
         }
-        if let message { AccessibilityNotification.Announcement(message).post() }
-        if case .completed = job.state, playsCompletionSound() { NSSound(named: "Glass")?.play() }
+        if let message { AppFeedback.announce(message) }
+        if case .completed = job.state, playsCompletionSound() { AppFeedback.playCompletionSound() }
         guard notifiesInBackground() else { return }
         switch job.state {
         case .completed(let output):
             let details = [Format.bytes(output.size)] + (output.duration.map { [Format.duration($0)] } ?? [])
-            CompletionNotifier.post(title: "Converted \(output.fileName)", body: details.joined(separator: " · "), revealing: output.path)
+            AppFeedback.notify(title: "Converted \(output.fileName)", body: details.joined(separator: " · "), revealing: output.path)
         case .failed(let failure):
-            CompletionNotifier.post(title: "\(name) failed", body: failure.message, revealing: nil)
+            AppFeedback.notify(title: "\(name) failed", body: failure.message, revealing: nil)
         default:
             break
         }

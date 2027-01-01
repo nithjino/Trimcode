@@ -28,7 +28,7 @@ struct ToolDiscoveryTests {
         let scratch = try Scratch()
         try scratch.fakeFFmpeg("usr/local/bin/ffmpeg", version: "9.0.2")
         try scratch.fakeFFmpeg("Custom Tools/ffprobe", kind: .ffprobe, version: "9.0.2")
-        let path = "/usr/bin:/bin:\(scratch.path("usr/local/bin")):\(scratch.path("Custom Tools"))"
+        let path = "/nonexistent/bin:\(scratch.path("usr/local/bin")):\(scratch.path("Custom Tools"))"
         let report = await discovery(path: path).discover()
         #expect(report.isReady)
         #expect(report.pairing == .split)
@@ -48,7 +48,9 @@ struct ToolDiscoveryTests {
         let impostor = try scratch.script("impostor", "echo 'usage: something else'")
         let failing = try scratch.script("failing", "echo 'boom' >&2\nexit 3")
         let plain = try scratch.script("plain", "echo hi", executable: false)
-        let dyld = try scratch.script("dyld", "echo 'dyld[1]: Library not loaded: @rpath/libavdevice.62.dylib' >&2\nkill -ABRT $$")
+        // Killed, not aborted: macOS shows a "quit unexpectedly" dialog for an abort, over whatever is on the screen.
+        let dyld = try scratch.script("dyld", "echo 'dyld[1]: Library not loaded: @rpath/libavdevice.62.dylib' >&2\nkill -KILL $$")
+        let loader = try scratch.script("loader", "echo 'ffmpeg: error while loading shared libraries: libavdevice.so.62: cannot open shared object file' >&2\nexit 127")
         let killed = try scratch.script("killed", "kill -KILL $$")
         let hang = try scratch.script("hang", "sleep 30")
         // Under a concurrent background-priority test run, an aborting child can take
@@ -63,6 +65,7 @@ struct ToolDiscoveryTests {
         await check(failing) { if case .nonzeroExit(_, 3, let excerpt) = $0 { excerpt.contains("boom") } else { false } }
         await check(plain) { $0 == .notExecutable(path: plain) }
         await check(dyld) { if case .missingLibrary(_, let excerpt) = $0 { excerpt.contains("libavdevice") } else { false } }
+        await check(loader) { if case .missingLibrary(_, let excerpt) = $0 { excerpt.contains("libavdevice") } else { false } }
         await check(killed) { if case .killedBySystem(_, SIGKILL, _) = $0 { true } else { false } }
         let hungStatus = await discovery(timeout: .milliseconds(300)).validate(kind: .ffmpeg, path: hang)
         #expect(hungStatus.problem == .timedOut(path: hang))

@@ -400,11 +400,11 @@ public enum Planner {
         case .usable:
             break
         case .unchecked:
-            issues.block(.hardwareUnchecked, "output.video.encoder", "Checking whether this Mac can use \(profile.displayName)…",
+            issues.block(.hardwareUnchecked, "output.video.encoder", "Checking whether this \(PlatformText.computer) can use \(profile.displayName)…",
                          "Wait a moment, or choose \(software).")
         case .unusable(let reason):
             issues.block(.hardwareUnusable, "output.video.encoder",
-                         "This FFmpeg lists \(profile.displayName), but it can't encode on this Mac: \(reason)", "Choose \(software) instead.")
+                         "This FFmpeg lists \(profile.displayName), but it can't encode on this \(PlatformText.computer): \(reason)", "Choose \(software) instead.")
         }
     }
 

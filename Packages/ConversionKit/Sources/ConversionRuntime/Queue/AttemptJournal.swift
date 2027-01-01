@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 
@@ -23,12 +27,15 @@ public struct AttemptJournal: Sendable, Hashable, Codable {
         public var startSeconds: UInt64
         public var startMicroseconds: UInt64
         public var executable: String
+        /// Linux only: start times there count from boot, so they mean nothing after a restart.
+        public var bootID: String?
 
-        public init(processID: Int32, startSeconds: UInt64, startMicroseconds: UInt64, executable: String) {
+        public init(processID: Int32, startSeconds: UInt64, startMicroseconds: UInt64, executable: String, bootID: String? = nil) {
             self.processID = processID
             self.startSeconds = startSeconds
             self.startMicroseconds = startMicroseconds
             self.executable = executable
+            self.bootID = bootID
         }
     }
 
@@ -91,6 +98,54 @@ public enum ProcessLiveness: Sendable, Hashable {
     /// The process could not be examined; treat it as possibly running.
     case unverifiable
 
+    #if os(Linux)
+    public static func identity(of processID: Int32, executable: String) -> AttemptJournal.ChildIdentity? {
+        guard case .success(let text) = read("/proc/\(processID)/stat"), let start = start(inStat: text) else { return nil }
+        return AttemptJournal.ChildIdentity(processID: processID, startSeconds: start.seconds, startMicroseconds: start.microseconds,
+                                            executable: executable, bootID: bootID())
+    }
+
+    public static func of(_ child: AttemptJournal.ChildIdentity) -> ProcessLiveness {
+        guard child.processID > 0 else { return .exited }
+        if let recorded = child.bootID {
+            guard let current = bootID() else { return .unverifiable }
+            guard recorded == current else { return .exited }
+        }
+        switch read("/proc/\(child.processID)/stat") {
+        case .success(let text):
+            guard let start = start(inStat: text) else { return .unverifiable }
+            return start.seconds == child.startSeconds && start.microseconds == child.startMicroseconds ? .running : .exited
+        case .failure(let error):
+            return error.code == .ENOENT || error.code == .ESRCH ? .exited : .unverifiable
+        }
+    }
+
+    /// When the process started, since boot, from `/proc/<pid>/stat`: field 22, in clock ticks.
+    /// The name (field 2) can itself contain spaces and brackets, so counting starts after the last `)`.
+    static func start(inStat text: String) -> (seconds: UInt64, microseconds: UInt64)? {
+        guard let end = text.lastIndex(of: ")") else { return nil }
+        let fields = text[text.index(after: end)...].split(whereSeparator: \.isWhitespace) // Starts at field 3.
+        guard fields.count > 19, let ticks = UInt64(fields[19]) else { return nil }
+        let rate = UInt64(max(sysconf(Int32(_SC_CLK_TCK)), 1))
+        return (ticks / rate, ticks % rate * 1_000_000 / rate)
+    }
+
+    private static func bootID() -> String? {
+        (try? read("/proc/sys/kernel/random/boot_id").get())?.trimmingCharacters(in: .whitespacesAndNewlines)
+    }
+
+    /// Files in `/proc` report no size; both of these fit in one page.
+    private static func read(_ path: String) -> Result<String, POSIXError> {
+        func failure() -> Result<String, POSIXError> { .failure(POSIXError(POSIXErrorCode(rawValue: errno) ?? .EIO)) }
+        let descriptor = open(path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return failure() }
+        defer { close(descriptor) }
+        var buffer = [UInt8](repeating: 0, count: 4096)
+        let count = Glibc.read(descriptor, &buffer, buffer.count)
+        guard count >= 0 else { return failure() }
+        return .success(String(decoding: buffer[..<count], as: UTF8.self))
+    }
+    #else
     public static func identity(of processID: Int32, executable: String) -> AttemptJournal.ChildIdentity? {
         var info = proc_bsdinfo()
         let size = Int32(MemoryLayout<proc_bsdinfo>.size)
@@ -112,6 +167,7 @@ public enum ProcessLiveness: Sendable, Hashable {
         // (No kill(pid, 0) probe: nothing is ever sent to a recovered PID.)
         return errno == ESRCH ? .exited : .unverifiable
     }
+    #endif
 }
 
 /// Journals live as one small JSON file per attempt; unreadable ones are moved aside for

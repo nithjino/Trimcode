@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing
@@ -33,7 +37,8 @@ struct ProcessRunnerTests {
 
     @Test func environmentIsMinimalAndStdinClosed() async throws {
         let env = try await runner.run(ProcessRequest(executable: URL(filePath: "/usr/bin/env"), arguments: []))
-        #expect(Set(text(env.standardOutput).split(separator: "\n").map(String.init)) == ["LC_ALL=C", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"])
+        #expect(Set(text(env.standardOutput).split(separator: "\n").map(String.init)) == Set(ProcessRequest.minimalEnvironment.map { "\($0)=\($1)" }))
+        #expect(Set(ProcessRequest.minimalEnvironment.keys) == (isLinux ? ["LC_ALL", "PATH", "HOME"] : ["LC_ALL", "PATH"]))
         let cat = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/cat"), arguments: [], timeout: .seconds(5)))
         #expect(cat.succeeded)
         #expect(cat.standardOutput.isEmpty)
@@ -45,13 +50,43 @@ struct ProcessRunnerTests {
         #expect(text(result.standardOutput).hasSuffix(scratch.root.lastPathComponent + "\n"))
     }
 
-    // Under `taskpolicy -b` every child already runs at the lowest priority, so there is nothing to compare.
-    @Test(.enabled(if: getpriority(PRIO_DARWIN_PROCESS, 0) == 0, "The test run itself is at background priority"))
+    /// A busy Mac lowers a process's priority for a moment, so the highest of several readings counts.
+    static let priorityReadings = "for i in 1 2 3 4 5 6 7 8; do ps -o pri= -p $$; sleep 0.1; done"
+    static func highest(_ readings: String) -> Int? { readings.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }.max() }
+
+    #if os(Linux)
+    static func runsAtNormalPriority() throws -> Bool { getpriority(__priority_which_t(PRIO_PROCESS.rawValue), 0) < 10 }
+    #else
+    /// Foundation starts this child, so a mistake in `Spawner` fails the test instead of skipping it.
+    static func runsAtNormalPriority() throws -> Bool {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = ["-c", priorityReadings]
+        process.standardOutput = output
+        try process.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return highest(text) ?? 0 > 20 // 20 is utility, the level `lowPriority` asks for.
+    }
+    #endif
+
+    /// A descriptor opened elsewhere without close-on-exec must not reach the child.
+    @Test func extraDescriptorsAreClosedInTheChild() async throws {
+        let descriptor = fcntl(0, F_DUPFD, 100)
+        try #require(descriptor >= 100)
+        defer { close(descriptor) }
+        let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "ls /dev/fd"]))
+        let open = Set(text(result.standardOutput).split(separator: "\n").map(String.init))
+        #expect(open.isSuperset(of: ["0", "1", "2"]) && !open.contains("\(descriptor)"), "\(open)")
+    }
+
+    // Under `taskpolicy`, and on GitHub's Macs, every child already runs at low priority, so there is nothing to compare.
+    @Test(.enabled(if: try runsAtNormalPriority(), "The test run itself is at low priority"))
     func lowPriorityChildRunsBelowNormalPriority() async throws {
         func priority(low: Bool) async throws -> Int? {
-            let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "ps -o pri= -p $$"],
+            let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"),
+                                                             arguments: ["-c", Self.priorityReadings],
                                                              lowPriority: low))
-            return Int(text(result.standardOutput).trimmingCharacters(in: .whitespacesAndNewlines))
+            return Self.highest(text(result.standardOutput))
         }
         let normal = try #require(try await priority(low: false))
         let low = try #require(try await priority(low: true))

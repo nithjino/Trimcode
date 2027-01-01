@@ -44,7 +44,7 @@ struct AnalysisIntegrationTests: IntegrationSuite {
             edit(&settings)
         }
         let context = Planner.Context(asset: media, toolchain: snapshot.fingerprint, capabilities: snapshot.capabilities?.capabilities,
-                                      hardware: [.hevcVideoToolbox: .usable])
+                                      hardware: [.hevcVideoToolbox: .usable, .hevcVAAPI: .usable])
         guard case .planned(let plan) = Planner.plan(draft, in: context, planID: UUID().uuidString) else {
             throw PlanningFixtures.Failure("\(encoder.rawValue) did not plan: \(Planner.validate(draft, in: context).map(\.message))")
         }
@@ -53,8 +53,8 @@ struct AnalysisIntegrationTests: IntegrationSuite {
         return published.path
     }
 
-    @Test(arguments: [(ContainerID.mp4, EncoderID.libx265), (.mp4, .hevcVideoToolbox), (.mp4, .libsvtav1), (.webm, .libsvtav1), (.webm, .libvpxVP9), (.mov, .proresKS),
-                      (.mp4, .copy)])
+    @Test(arguments: [(ContainerID.mp4, EncoderID.libx265), (.mp4, .hevcVideoToolbox), (.mp4, .hevcVAAPI), (.mp4, .libsvtav1), (.webm, .libsvtav1), (.webm, .libvpxVP9), (.mov, .proresKS),
+                      (.mp4, .copy)].filter { $0.1 != (isLinux ? .hevcVideoToolbox : .hevcVAAPI) && ($0.1 != .hevcVAAPI || hasGraphicsCard) })
     func hdr10ExportsStayHDR10(container: ContainerID, encoder: EncoderID) async throws {
         let scratch = try Scratch()
         let media = try await inspect(try await hdr10Source(scratch))

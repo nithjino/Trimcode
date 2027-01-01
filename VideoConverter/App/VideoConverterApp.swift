@@ -17,7 +17,13 @@ struct VideoConverterApp: App {
                     guard model.toolState.snapshot == nil else { return } // The window was reopened: launch work is done.
                     await model.checkTools()
                     model.workspace.add(model.options.importPaths.map { URL(filePath: $0) })
-                    await EvidenceWriter.writeRequestedEvidence(model: model)
+                    if let size = model.options.windowSize {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+                            window.setContentSize(size)
+                            window.center()
+                        }
+                    }
                 }
         }
         .defaultSize(width: 1320, height: 780)
@@ -87,30 +93,15 @@ final class AppDelegate: NSObject, NSApplicationDelegate, UNUserNotificationCent
     }
 
     func applicationShouldTerminate(_ sender: NSApplication) -> NSApplication.TerminateReply {
-        // Verification launches quit without this question.
-        let edited = model.options.supportDirectory == nil ? model.workspace.unconvertedCount : 0
-        let editsNote = "\(edited == 1 ? "One video has" : "\(edited) videos have") edits you haven't converted. Quitting discards them."
-        if let active = model.jobs.active {
+        if let question = model.quitQuestion {
             let alert = NSAlert()
-            let others = model.jobs.running.count - 1
-            alert.messageText = others > 0 ? "“\(active.plan.outputFileName)” and \(others) more \(others == 1 ? "conversion are" : "conversions are") still running."
-                                            : "“\(active.plan.outputFileName)” is still converting."
-            alert.informativeText = "If you quit now, conversions in progress stop and their unfinished files are removed. Your original videos are not affected."
-                + (model.jobs.queued.isEmpty ? "" : " Waiting conversions are kept for next time.")
-                + (edited == 0 ? "" : " " + editsNote)
-            alert.addButton(withTitle: "Keep Converting")
-            alert.addButton(withTitle: others > 0 ? "Cancel Conversions and Quit" : "Cancel Conversion and Quit")
-            alert.alertStyle = .warning
-            guard alert.runModal() == .alertSecondButtonReturn else { return .terminateCancel }
-        } else if edited > 0 {
-            let alert = NSAlert()
-            alert.messageText = "Quit without converting your edits?"
-            alert.informativeText = editsNote
-            alert.addButton(withTitle: "Keep Editing")
-            alert.addButton(withTitle: "Quit")
+            alert.messageText = question.title
+            alert.informativeText = question.message
+            alert.addButton(withTitle: question.keep)
+            alert.addButton(withTitle: question.quit)
             alert.alertStyle = .warning
             guard alert.runModal() == .alertSecondButtonReturn else {
-                model.openWorkspace?()
+                if question.opensWorkspaceWhenKept { model.openWorkspace?() }
                 return .terminateCancel
             }
         }

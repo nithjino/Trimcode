@@ -1,11 +1,14 @@
 import ConversionCore
 import Testing
+#if os(Linux)
+@testable import Trimcode
+#endif
 
 @Suite("Time field editing")
 struct TimeFieldTests {
     @Test(arguments: ["0:00.000", "0:08.500"])
     func aPlayheadChangeSurvivesFocusLoss(fieldText: String) throws {
-        var input = TimeField.Input()
+        var input = TimeInput()
         input.display(.zero)
         input.text = fieldText
         let playhead = try #require(Timecode.parse("6:11.427"))
@@ -18,7 +21,7 @@ struct TimeFieldTests {
     }
 
     @Test func typedTimeCommitsOnceAcrossSubmitAndFocusLoss() throws {
-        var input = TimeField.Input()
+        var input = TimeInput()
         input.display(.zero)
         input.text = " 8.125 "
         let entered = try #require(Timecode.parse("8.125"))

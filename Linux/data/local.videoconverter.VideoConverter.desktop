@@ -1,0 +1,12 @@
+[Desktop Entry]
+Type=Application
+Name=Trimcode
+GenericName=Video Converter
+Comment=Trim, edit, and convert videos
+Exec=trimcode %F
+Icon=local.videoconverter.VideoConverter
+Terminal=false
+StartupNotify=true
+Categories=AudioVideo;Video;AudioVideoEditing;GTK;GNOME;
+Keywords=ffmpeg;convert;trim;crop;gif;hevc;
+MimeType=video/3gpp;video/3gpp2;video/dv;video/mp2t;video/mp4;video/mpeg;video/ogg;video/quicktime;video/vnd.avi;video/webm;video/x-flv;video/x-m4v;video/x-matroska;video/x-ms-wmv;application/mxf;

@@ -118,7 +118,7 @@ struct EditsSection: View {
                 Text(FrameRateChoice.label(rate)).tag(Optional(rate))
             }
         }
-        .help("Same as Source keeps the original frame timing. A constant rate repeats or drops frames as needed.")
+        .help(Wording.frameRate)
         .accessibilityIdentifier("frameRatePicker")
     }
 }
@@ -185,21 +185,11 @@ struct SizeControls: View {
                 .accessibilityIdentifier("outputDimensionsLabel")
         }
         let estimateKey = plan.map(SizeEstimate.Key.init)
-        LabeledContent("Output Size", value: estimateText(estimateKey))
+        LabeledContent("Output Size", value: model.estimateText(estimateKey, sourceID: sourceID))
             .accessibilityIdentifier("outputSizeLabel")
             .help("Estimated from short test encodes of this video with these settings")
             .task(id: model.jobs.hasActiveJob || !model.preferences.estimatesOutputSize ? nil : estimateKey) {
                 if let plan, let estimateKey { await model.estimateSize(plan, key: estimateKey, sourceID: sourceID) }
             }
-    }
-
-    private func estimateText(_ key: SizeEstimate.Key?) -> String {
-        guard model.preferences.estimatesOutputSize else { return "Enable in Settings" }
-        guard let key else { return "—" }
-        switch model.sizeEstimate(key, sourceID: sourceID) {
-        case .some(.some(let bytes)): return "About " + Format.bytes(bytes)
-        case .some(.none): return "Unknown"
-        case .none: return model.jobs.hasActiveJob ? "Estimated after conversions finish" : "Estimating…"
-        }
     }
 }

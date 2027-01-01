@@ -14,6 +14,7 @@ struct TimeField: View {
     let step: TimeStep
     let commit: (MediaTime) -> Void
 
+    typealias Input = TimeInput
     @State private var input = Input()
     @FocusState private var focused: Bool
 
@@ -64,30 +65,6 @@ struct TimeField: View {
         let delta = step.step.multiplied(by: Rational(direction, 1)!) ?? .zero
         guard let next = base.adding(delta) else { return }
         commit(max(next, .zero))
-    }
-
-    struct Input {
-        enum Edit: Equatable {
-            case unchanged, invalid, value(MediaTime)
-        }
-
-        var text = ""
-        private var displayedTime: MediaTime?
-        private var settledText = ""
-
-        mutating func display(_ time: MediaTime?) {
-            displayedTime = time
-            settledText = time.map(Timecode.format) ?? ""
-            text = settledText
-        }
-
-        mutating func takeEdit(currentTime: MediaTime?) -> Edit {
-            let value = text.trimmingCharacters(in: .whitespaces)
-            guard currentTime == displayedTime, !value.isEmpty, value != settledText else { return .unchanged }
-            settledText = value
-            guard let time = Timecode.parse(value) else { return .invalid }
-            return .value(time)
-        }
     }
 }
 
@@ -158,24 +135,6 @@ struct IntegerField: View {
     private func display(_ number: Int) {
         text = String(number)
         committedText = text
-    }
-}
-
-/// A time control's step and how VoiceOver and help describe it.
-typealias TimeStep = (step: MediaTime, description: String)
-
-extension MediaTime {
-    /// A tenth of a second, for times not tied to frames (fades, caption and overlay intervals).
-    static let tenthStep: TimeStep = (MediaTime.tenthOfASecond, "0.1 second")
-
-    /// One nominal frame for stepping, or 0.1 s when the rate is unknown.
-    static func stepFor(_ video: VideoProperties?) -> TimeStep {
-        if let rate = video?.frameTiming.nominalRate, rate.isPositive,
-           let frame = MediaTime(value: rate.denominator, timescale: rate.numerator) {
-            if case .constant = video?.frameTiming { return (frame, "one frame") }
-            return (frame, "about one frame (approximate: frame timing varies)")
-        }
-        return tenthStep
     }
 }
 
@@ -261,22 +220,7 @@ struct CropOverlay: View {
 /// changes once, when the drag ends, and the real edited still replaces the drawing. The
 /// inspector's fields are the keyboard and VoiceOver alternative.
 struct LayerRectOverlay: View {
-    enum Content {
-        case image(opacity: Double)
-        case blur(strength: Int)
-    }
-
-    struct Item: Identifiable {
-        var layer: EditRecipe.Layer
-        var label: String
-        var rect: CropRect
-        var content: Content
-        var minimumSide: Int
-        var commit: (CropRect, CropRect) -> Bool
-        var id: EditRecipe.Layer { layer }
-        /// Image overlays keep their shape: only the bottom-right handle, which sets the width.
-        var keepsAspect: Bool { if case .image = content { true } else { false } }
-    }
+    typealias Item = PreviewLayer
 
     let items: [Item]
     let pictureWidth: Int

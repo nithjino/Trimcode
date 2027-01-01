@@ -20,8 +20,8 @@ jobs:
     # Xcode 27 image (Apple silicon). The project needs Swift 6.4 and the macOS 26+ SDK.
     runs-on: xcode-27
     timeout-minutes: 45
-    permissions:
-      contents: write # needed only to create the release on tag pushes
+    outputs:
+      version: ${{ steps.version.outputs.version }}
     env:
       DERIVED_DATA: ${{ github.workspace }}/build/DerivedData
       DIST: ${{ github.workspace }}/build/dist
@@ -102,20 +102,65 @@ jobs:
             artifacts/unit/*.log
           if-no-files-found: ignore
 
-      - name: Publish GitHub release
-        if: startsWith(github.ref, 'refs/tags/v')
+  linux:
+    name: Test Linux app
+    runs-on: ubuntu-latest
+    container:
+      image: fedora:44
+      options: --init # reaps ended processes, which the process tests look for
+    timeout-minutes: 45
+    steps:
+      - name: Install packages
+        run: |
+          dnf -qy install git swift-lang gtk4-devel libadwaita-devel gtksourceview5-devel pango-devel cairo-devel fontconfig-devel \
+            xorg-x11-server-Xvfb dbus-daemon procps-ng liberation-sans-fonts
+
+      - name: Check out
+        uses: actions/checkout@v5
+
+      # Unit tests only: the FFmpeg tests skip themselves here. Not as root, who can write to any folder.
+      - name: Test
+        run: |
+          useradd -m tester
+          chown -R tester: .
+          runuser -u tester -- env HOME=/home/tester ./scripts/test-unit.sh
+
+      - name: Upload test logs on failure
+        if: failure()
+        uses: actions/upload-artifact@v4
+        with:
+          name: linux-test-logs
+          path: artifacts/unit/*.log
+          if-no-files-found: ignore
+
+  release:
+    name: Publish GitHub release
+    if: startsWith(github.ref, 'refs/tags/v')
+    needs: build
+    runs-on: ubuntu-latest
+    permissions:
+      contents: write # only this job, which runs no code from the repository
+    steps:
+      - name: Download the built app
+        uses: actions/download-artifact@v4
+        with:
+          name: Trimcode-${{ needs.build.outputs.version }}
+          path: dist
+
+      - name: Publish
         env:
           GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           TAG: ${{ github.ref_name }}
         run: |
-          files=("$DIST/${{ steps.version.outputs.zip }}" "$DIST/${{ steps.version.outputs.zip }}.sha256")
+          files=(dist/*)
           if gh release view "$TAG" >/dev/null 2>&1; then
             gh release upload "$TAG" "${files[@]}" --clobber
           else
             prerelease=false
             [[ "$TAG" == *-* ]] && prerelease=true
             gh release create "$TAG" "${files[@]}" \
-              --title "Trimcode ${{ steps.version.outputs.version }}" \
+              --title "Trimcode ${{ needs.build.outputs.version }}" \
               --generate-notes \
               --prerelease="$prerelease"
           fi

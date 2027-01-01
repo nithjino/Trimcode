@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Observation
 import Synchronization
@@ -33,7 +37,7 @@ final class AppPreferences {
         didSet { defaults?.set(playsCompletionSound, forKey: "PlayCompletionSound") }
     }
 
-    /// Encodes run at utility QoS so the Mac stays responsive during long encodes (decision D29). On by default.
+    /// Encodes run at utility QoS so the computer stays responsive during long encodes (decision D29). On by default.
     var lowPriorityConversions: Bool {
         didSet {
             defaults?.set(lowPriorityConversions, forKey: "LowPriorityConversions")
@@ -94,11 +98,13 @@ final class AppPreferences {
         min(4, max(1, min(performanceCores / 2, Int(memoryBytes >> 30) / 4)))
     }
 
-    /// Apple silicon's performance cores; on an Intel Mac, half the logical cores (hyper-threading).
+    /// Apple silicon's performance cores; on an Intel Mac or Linux, half the logical cores (hyper-threading).
     nonisolated static var performanceCoreCount: Int {
+        #if canImport(Darwin)
         var cores: Int32 = 0
         var size = MemoryLayout<Int32>.size
         if sysctlbyname("hw.perflevel0.physicalcpu", &cores, &size, nil, 0) == 0, cores > 0 { return Int(cores) }
+        #endif
         return ProcessInfo.processInfo.activeProcessorCount / 2
     }
 
@@ -107,7 +113,7 @@ final class AppPreferences {
     }
 
     convenience init(persistent: Bool) {
-        self.init(defaults: persistent ? .standard : nil)
+        self.init(defaults: persistent ? AppIdentity.defaults : nil)
     }
 
     /// `nil` keeps everything in memory (verification launches); tests pass their own suite.

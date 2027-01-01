@@ -1,6 +1,12 @@
 import ConversionCore
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 public enum PreviewError: Error, Sendable, Hashable, CustomStringConvertible {

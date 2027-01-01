@@ -79,7 +79,7 @@ struct InspectorView: View {
             if let plan {
                 CollapsibleSection("Advanced") {
                     DisclosureGroup("FFmpeg Command") {
-                        Text(commandPreview(plan))
+                        Text(Format.command(plan))
                             .font(.caption.monospaced())
                             .textSelection(.enabled)
                             .foregroundStyle(.secondary)
@@ -126,8 +126,8 @@ struct InspectorView: View {
                     .accessibilityHidden(current == nil)
             }
             if current == nil {
-                Text(base.map { "Changed from \($0.name). Save as a preset to reuse these settings." }
-                     ?? "Custom settings. Save as a preset to reuse them.")
+                Text(base.map { Wording.changed(from: $0) }
+                     ?? Wording.customSettings)
             }
         }
         .secondaryNote(wraps: true)
@@ -241,7 +241,7 @@ struct InspectorView: View {
                     set: { model.workspace.changeVideoEncoder(sourceID, to: $0) }
                 )) {
                     ForEach(container?.videoEncoders ?? [], id: \.self) { encoder in
-                        let label = videoEncoderLabel(encoder)
+                        let label = model.videoEncoderLabel(encoder)
                         Text(label.text).tag(encoder).disabled(!label.enabled)
                     }
                     // Stream copy only where the source's codec fits the container as it is (M7).
@@ -253,7 +253,7 @@ struct InspectorView: View {
                 }
                 .accessibilityIdentifier("videoCodecPicker")
                 if settings.video.encoder == .copy {
-                    Text("The video is kept exactly as it is: faster and lossless, but trimming, cropping, resizing, rotating, and frame rate changes aren't available.")
+                    Text(Wording.copiedVideo)
                         .secondaryNote(wraps: true)
                 }
                 if let profile {
@@ -261,7 +261,7 @@ struct InspectorView: View {
                     // Only codecs with a fine quality scale (D55).
                     if QualitySearch(encoder: profile.encoder) != nil {
                         HelperControls(model: model, sourceID: sourceID, kind: .quality, identifier: "findQualityButton",
-                                       title: "Find Smallest Size That Looks the Same",
+                                       title: Wording.findQuality,
                                        blocked: model.qualitySearchBlockedReason(plan)) {
                             if let plan { model.findQuality(sourceID, plan: plan) }
                         }
@@ -271,25 +271,13 @@ struct InspectorView: View {
                         Picker("Speed", selection: binding(\.video.speed, in: settings, undoName: "Speed")) {
                             ForEach(profile.speeds, id: \.value) { Text($0.label).tag($0.value) }
                         }
-                        .help("Slower encoding usually gives a smaller file at the same quality.")
+                        .help(Wording.speed)
                     }
                 }
                 if let video = settings.selectedVideo(in: asset)?.video {
                     SizeControls(model: model, sourceID: sourceID, video: video, edits: settings.edits, plan: plan)
                 }
             }
-        }
-    }
-
-    /// "H.264 (Apple hardware)" plus why it can't be chosen right now, if so.
-    private func videoEncoderLabel(_ encoder: EncoderID) -> (text: String, enabled: Bool) {
-        guard let profile = ProfileRegistry.videoEncoders[encoder] else { return (encoder.rawValue, false) }
-        if !(capabilities?.listsEncoder(encoder.rawValue) ?? true) { return ("\(profile.displayName) (not in this FFmpeg)", false) }
-        guard profile.isHardware else { return (profile.displayName, true) }
-        switch model.hardware[encoder] ?? .unchecked {
-        case .usable: return (profile.displayName, true)
-        case .unchecked: return ("\(profile.displayName) (checking…)", false)
-        case .unusable: return ("\(profile.displayName) (unavailable on this Mac)", false)
         }
     }
 
@@ -417,7 +405,7 @@ struct InspectorView: View {
             CollapsibleSection("Audio") {
                 Picker("Track", selection: binding(\.audio, in: settings, undoName: "Audio Track")) {
                     ForEach(asset.audioStreams) { stream in
-                        Text(audioLabel(stream)).tag(AudioChoice.stream(index: stream.index))
+                        Text(Format.audioTrack(stream)).tag(AudioChoice.stream(index: stream.index))
                     }
                     Text("None").tag(AudioChoice.none)
                 }
@@ -454,7 +442,7 @@ struct InspectorView: View {
                         let sourceChannels = settings.selectedAudio(in: asset)?.audio?.channels
                         Picker("Channels", selection: binding(\.audioEncoding.channels, in: settings, undoName: "Audio Channels")) {
                             ForEach(AudioChannels.allCases, id: \.self) { choice in
-                                Text(channelsLabel(choice, source: sourceChannels, maximum: profile.maximumChannels)).tag(choice)
+                                Text(Format.channelsLabel(choice, source: sourceChannels, maximum: profile.maximumChannels)).tag(choice)
                             }
                         }
                         .help("Original keeps a mono or stereo source as it is; more channels are mixed down to stereo.")
@@ -485,26 +473,6 @@ struct InspectorView: View {
                 }
             }
         }
-    }
-
-    /// "Original (Stereo)", or "Original (6 → Stereo)" when the encoder mixes the source down.
-    private func channelsLabel(_ choice: AudioChannels, source: Int?, maximum: Int) -> String {
-        guard choice == .original, let source else { return choice.displayName }
-        let output = choice.count(source: source, maximum: maximum)
-        return output == source ? "Original (\(Format.channels(source)))" : "Original (\(source) → \(Format.channels(output)))"
-    }
-
-    private func audioLabel(_ stream: MediaStream) -> String {
-        var parts = ["Track \(stream.index)"]
-        if let language = stream.language { parts.append(Format.language(language)) }
-        parts.append(Format.channels(stream.audio?.channels))
-        return parts.joined(separator: " · ")
-    }
-
-    private func commandPreview(_ plan: ConversionPlan) -> String {
-        let staging = plan.outputDirectory + "/.VideoConverter-<attempt>/output." + plan.container.fileExtension
-        let arguments = FFmpegArguments.encode(plan, inputPath: plan.source.path, outputPath: staging) ?? []
-        return (["ffmpeg"] + arguments).map(JobDiagnostics.quoted).joined(separator: " ")
     }
 }
 
@@ -567,13 +535,13 @@ struct SavePresetSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Save as Preset").font(.headline)
-            Text("Saves this video's format, codecs, and quality. Tracks, edits, and the destination are not part of a preset.")
+            Text(Wording.presetContents)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Preset name", text: $name)
                 .accessibilityIdentifier("presetNameField")
                 .onSubmit(commit)
             if existing.contains(where: { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }) {
-                Text("A preset with this name exists and will be replaced.").secondaryNote()
+                Text(Wording.presetReplaced).secondaryNote()
             }
             HStack {
                 Spacer()
@@ -629,7 +597,7 @@ private struct HDRRows: View {
                     Button("Use \(name) to Keep HDR") { changeEncoder(encoder) }
                         .accessibilityIdentifier("keepHDRCodecButton")
                 } else {
-                    Text("This format can't store HDR. Choose MP4, MOV, MKV, or WebM, or Convert to SDR.").secondaryNote(wraps: true)
+                    Text(Wording.formatLosesHDR).secondaryNote(wraps: true)
                 }
             } else if let outcome = HDRPolicy.outcome(video, settings: settings) {
                 Text(outcome).secondaryNote(wraps: true)

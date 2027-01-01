@@ -1,5 +1,9 @@
 import ConversionRuntime
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Observation
 import Synchronization
@@ -49,7 +53,8 @@ final class AppLog {
         } else {
             entries.append(entry)
         }
-        if entries.count > Self.capacity { entries.removeFirst(entries.count - Self.capacity) }
+        // Several at once: each removal makes the Logs window write its whole text again.
+        if entries.count > Self.capacity { entries.removeFirst(Self.capacity / 10) }
     }
 
     func clear() {
@@ -68,11 +73,20 @@ final class LogSink: Sendable {
     /// shortcut: entries queue without limit while the terminal is blocked; add a cap if that ever matters.
     private let terminal = DispatchQueue(label: "VideoConverter.log.terminal", qos: .utility)
     private let deliver: @Sendable (LogEntry) -> Void
+    /// False when a desktop launch sends standard error to the system's journal (a socket):
+    /// commands name the person's files, which don't belong there.
+    private let printsEntries: Bool
 
     init(store: AppLog) {
+        var status = stat()
+        printsEntries = fstat(STDERR_FILENO, &status) != 0 || status.st_mode & mode_t(S_IFMT) != mode_t(S_IFSOCK)
         deliver = { [store] entry in Task { @MainActor in store.append(entry) } }
         // A closed pipe on standard error must not stop the app (SIGPIPE); writes then fail quietly.
+        #if canImport(Darwin)
         _ = fcntl(STDERR_FILENO, F_SETNOSIGPIPE, 1)
+        #else
+        signal(SIGPIPE, SIG_IGN) // Children get the default back (`Spawner`).
+        #endif
     }
 
     func record(_ category: LogEntry.Category, _ message: String, details: String? = nil, isError: Bool = false) {
@@ -80,7 +94,7 @@ final class LogSink: Sendable {
             id += 1
             let entry = LogEntry(id: id, date: .now, category: category, isError: isError, message: message, details: details)
             // Queued under the lock, so the terminal shows entries in ID order.
-            terminal.async { Self.writeToStandardError(entry.text + "\n") }
+            if printsEntries { terminal.async { Self.writeToStandardError(entry.text + "\n") } }
             return entry
         }
         deliver(entry)
@@ -124,7 +138,7 @@ final class LogSink: Sendable {
     private static func writeToStandardError(_ text: String) {
         var bytes = Array(text.utf8)[...]
         while !bytes.isEmpty {
-            let written = bytes.withUnsafeBytes { Darwin.write(STDERR_FILENO, $0.baseAddress, $0.count) }
+            let written = bytes.withUnsafeBytes { write(STDERR_FILENO, $0.baseAddress, $0.count) }
             if written > 0 {
                 bytes = bytes.dropFirst(written)
             } else if written < 0, errno == EINTR {

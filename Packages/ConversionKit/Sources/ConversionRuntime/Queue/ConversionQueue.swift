@@ -194,7 +194,7 @@ public actor ConversionQueue {
     public func replace(_ id: String, plan: ConversionPlan, asset: MediaAsset, relinkedSource: URL? = nil) {
         guard running[id] == nil, let index = jobs.firstIndex(where: { $0.id == id }) else { return }
         jobs[index].replace(plan: plan, asset: asset)
-        if let relinkedSource { jobs[index].sourceBookmark = try? relinkedSource.bookmarkData() }
+        if let relinkedSource { jobs[index].sourceBookmark = QueueJob.bookmark(relinkedSource) }
         discardHeld(jobs[index])
         requeue(at: index)
         commit()
@@ -288,7 +288,7 @@ public actor ConversionQueue {
             commit()
             return .adopted(output)
         } catch {
-            return .rejected("The file could not be saved to the destination: \(error). Check the folder and try again.")
+            return .rejected("The file was not saved. \(error.localizedDescription) Check the folder and try again.")
         }
     }
 
@@ -358,7 +358,7 @@ public actor ConversionQueue {
                 writer = try AttemptJournalWriter(store: journals, journal: AttemptJournal(attemptID: attemptID, jobID: jobID))
             } catch {
                 requeue(at: index, droppingAttempt: true)
-                pause(because: "Trimcode couldn't record a conversion's progress on disk, so the queue was paused. Check free space on your startup disk, then resume.",
+                pause(because: "Trimcode couldn't record a conversion's progress on disk, so the queue was paused. Check free space on your \(PlatformText.systemDisk), then resume.",
                       detail: error.localizedDescription)
                 commit()
                 return false
@@ -427,6 +427,9 @@ public actor ConversionQueue {
 
     /// A job whose source is missing at its path but whose bookmark leads to the identical file.
     static func relocated(_ job: QueueJob) -> QueueJob? {
+        #if os(Linux)
+        return nil // No bookmarks: the person uses Locate.
+        #else
         guard !FileManager.default.fileExists(atPath: job.plan.source.path), let bookmark = job.sourceBookmark else { return nil }
         var stale = false
         guard let url = try? URL(resolvingBookmarkData: bookmark, options: [.withoutUI, .withoutMounting], relativeTo: nil,
@@ -437,8 +440,9 @@ public actor ConversionQueue {
         asset.source = identity
         var moved = job
         moved.replace(plan: plan, asset: asset)
-        moved.sourceBookmark = try? url.bookmarkData()
+        moved.sourceBookmark = QueueJob.bookmark(url)
         return moved
+        #endif
     }
 
     // MARK: Persistence
@@ -467,7 +471,7 @@ public actor ConversionQueue {
         }
     }
 
-    public static let saveFailedPauseReason = "The queue could not be saved, so no new conversion starts. Check free space on your startup disk, then resume."
+    public static let saveFailedPauseReason = "The queue could not be saved, so no new conversion starts. Check free space on your \(PlatformText.systemDisk), then resume."
 
     /// Journals of attempts whose results are now durable.
     private func removeRetiredJournals() {
