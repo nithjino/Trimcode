@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 @testable import ConversionRuntime
 
@@ -100,4 +104,13 @@ func processIsGone(_ pid: Int32, within timeout: Duration = .seconds(2)) async -
     return false
 }
 
+#if os(Linux)
+let isLinux = true
+#else
+let isLinux = false
+#endif
+
 func text(_ data: Data) -> String { String(decoding: data, as: UTF8.self) }
+
+/// Whether this computer has the graphics card VAAPI encoders use.
+let hasGraphicsCard = FileManager.default.fileExists(atPath: "/dev/dri/renderD128")

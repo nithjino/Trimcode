@@ -169,7 +169,11 @@ struct PlannerTests {
         let window = try #require(TimeRange(start: .zero, end: .seconds(5)))
         let hdr = try #require(PreviewArguments.sample(sourcePath: "/in", videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2,
                                                        edits: compiled, window: window, outputPath: "/out.mp4", hdr: true))
+        #if os(Linux)
+        #expect(hdr.adjacent("-c:v", "libx265") && hdr.adjacent("-pix_fmt", "yuv420p10le") && hdr.adjacent("-tag:v", "hvc1"))
+        #else
         #expect(hdr.adjacent("-c:v", "hevc_videotoolbox") && hdr.adjacent("-pix_fmt", "p010le") && hdr.adjacent("-tag:v", "hvc1"))
+        #endif
         #expect(!PreviewArguments.sampleEncoding(hdr: true, edits: compiled, audioStreamIndex: nil).hasAudio)
         #expect(hdr.contains("-an"))
         let sdr = try #require(PreviewArguments.sample(sourcePath: "/in", videoStreamIndex: 0, audioStreamIndex: nil, audioChannels: 2,

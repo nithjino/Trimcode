@@ -21,9 +21,15 @@ public enum PreviewArguments {
         public let hasAudio: Bool
     }
 
+    #if os(Linux)
+    static let hdrSampleEncoder = EncoderID.libx265
+    #else
+    static let hdrSampleEncoder = EncoderID.hevcVideoToolbox
+    #endif
+
     public static func sampleEncoding(hdr: Bool, edits: CompiledEdits, audioStreamIndex: Int?) -> SampleEncoding {
         let hasAudio = edits.timeline.map { $0.audio != .none } ?? (audioStreamIndex != nil)
-        return SampleEncoding(video: hdr ? .hevcVideoToolbox : .libx264, hasAudio: hasAudio)
+        return SampleEncoding(video: hdr ? hdrSampleEncoder : .libx264, hasAudio: hasAudio)
     }
 
     /// The source time shown at edited time `t`, if the frame comes from this source.
@@ -193,13 +199,16 @@ public enum PreviewArguments {
             + ["-f", "image2", "-update", "1", "file:" + outputPath]
     }
 
-    /// The sample's H.264 video (HDR: Apple's 10-bit HEVC, tagged `hvc1` so AVPlayer plays it), AAC
+    /// The sample's H.264 video (HDR: 10-bit HEVC, tagged `hvc1` so AVPlayer plays it), AAC
     /// audio (stereo at most; none when `audioChannels` is `nil`), and fast-start MP4.
     private static func mp4(audioChannels: Int?, video: EncoderID, _ outputPath: String) -> [String] {
         var arguments = ["-c:v", video.rawValue]
-        arguments += video == .hevcVideoToolbox
-            ? ["-profile:v", "main10", "-pix_fmt", "p010le", "-q:v", "65", "-tag:v", "hvc1"]
-            : ["-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+        let encoder = switch video {
+        case .hevcVideoToolbox: ["-profile:v", "main10", "-pix_fmt", "p010le", "-q:v", "65", "-tag:v", "hvc1"]
+        case .libx265: ["-preset", "ultrafast", "-x265-params", "log-level=error", "-crf", "20", "-pix_fmt", "yuv420p10le", "-tag:v", "hvc1"]
+        default: ["-preset", "veryfast", "-crf", "23", "-pix_fmt", "yuv420p"]
+        }
+        arguments += encoder
         if let audioChannels {
             arguments += ["-c:a", EncoderID.aac.rawValue, "-b:a", "128k", "-ac", String(min(max(audioChannels, 1), 2))]
         } else {

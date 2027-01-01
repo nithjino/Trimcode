@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(CoreText)
 import CoreText
+#else
+import CLinux
+#endif
 import Foundation
 
 /// Prepares a timeline's accessory files in a private directory (an attempt's staging folder,
@@ -241,9 +245,25 @@ public enum SubtitleFonts {
     }
 
     static func isInstalled(_ name: String) -> Bool {
+        #if os(Linux)
+        // Lists fonts whose family or full name is `name` (ignoring case). Asking for the best match
+        // would always find some substitute.
+        return [FC_FAMILY, FC_FULLNAME].contains { property in
+            let pattern = FcPatternCreate()
+            defer { FcPatternDestroy(pattern) }
+            FcPatternAddString(pattern, property, Array(name.utf8) + [0])
+            let objects = FcObjectSetCreate()
+            defer { FcObjectSetDestroy(objects) }
+            FcObjectSetAdd(objects, property)
+            guard let fonts = FcFontList(nil, pattern, objects) else { return false }
+            defer { FcFontSetDestroy(fonts) }
+            return fonts.pointee.nfont > 0
+        }
+        #else
         let font = CTFontCreateWithName(name as CFString, 12, nil)
         let family = CTFontCopyFamilyName(font) as String
         let full = CTFontCopyFullName(font) as String
         return family.caseInsensitiveCompare(name) == .orderedSame || full.caseInsensitiveCompare(name) == .orderedSame
+        #endif
     }
 }

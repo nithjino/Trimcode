@@ -39,11 +39,36 @@ suites=(
 )
 filter=""
 for entry in "${suites[@]}"; do filter="${filter:+$filter|}${entry%%:*}"; done
+if [[ "$(uname)" == Linux ]]; then
+    window_log="$out/windows.log"
+    vc_summary "The Linux app's window tests, at the same time (log: $window_log)"
+    { swift build --build-tests --package-path "$REPO_ROOT" &&
+        vc_private_desktop swift test --skip-build --package-path "$REPO_ROOT" --filter ScreenTests; } >"$window_log" 2>&1 &
+    window_tests=$!
+fi
 if VC_FIXTURES="$ARTIFACTS_DIR/fixtures" swift test --package-path "$PACKAGE_PATH" --filter "$filter" >"$log" 2>&1; then
     grep -E "^(✔|✘) (Suite|Test run)|Test run with|^MEASURED" "$log" | tail -8
 else
     status=1
     grep -E "✘|error:" "$log" | head -20 >&2
+fi
+if [[ "$(uname)" == Linux ]]; then
+    wait "$window_tests" || status=1
+    grep -E "^✘|Test run with|error:" "$window_log" | tail -8 || true
+    if ! grep -q 'Suite "Screens" passed' "$window_log"; then
+        vc_summary "the window tests did not pass: treat as BLOCKED/FAILED (they need xvfb-run and dbus-run-session)" >&2
+        status=1
+    fi
+    vc_summary "Disk-full test on a 24 MB disk in a private namespace"
+    disk="$(mktemp -d)"
+    # shellcheck disable=SC2016
+    if ! VC_FIXTURES="$ARTIFACTS_DIR/fixtures" unshare --map-root-user --mount bash -c '
+        mount -t tmpfs -o size=24m tmpfs "$1" && VC_SMALL_DISK="$1" swift test --skip-build --package-path "$2" --filter diskFullDuringEncodingNeverPublishes
+        ' _ "$disk" "$PACKAGE_PATH" >"$out/disk-full.log" 2>&1 || ! grep -q 'Test diskFullDuringEncodingNeverPublishes() passed' "$out/disk-full.log"; then
+        vc_summary "the disk-full test did not pass (see $out/disk-full.log): treat as BLOCKED/FAILED" >&2
+        status=1
+    fi
+    rmdir "$disk"
 fi
 for entry in "${suites[@]}"; do
     suite="${entry#*:}"

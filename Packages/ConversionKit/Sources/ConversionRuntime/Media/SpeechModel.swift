@@ -1,6 +1,11 @@
 import ConversionCore
+#if canImport(CryptoKit)
 import CryptoKit
+#endif
 import Foundation
+#if canImport(FoundationNetworking)
+import FoundationNetworking
+#endif
 import Synchronization
 
 /// One file the offline speech feature needs (D56). The address names an exact revision, and the
@@ -124,12 +129,17 @@ public struct SpeechModelStore: Sendable {
         guard let file = try? FileHandle(forReadingFrom: url) else { return nil }
         defer { try? file.close() }
         var hash = SHA256()
-        // The pool frees each chunk; the file is over half a gigabyte.
-        while autoreleasepool(invoking: {
+        func hashChunk() -> Bool {
             guard let chunk = try? file.read(upToCount: 4 << 20), !chunk.isEmpty else { return false }
             hash.update(data: chunk)
             return true
-        }) {}
+        }
+        #if canImport(ObjectiveC)
+        // The pool frees each chunk; the file is over half a gigabyte.
+        while autoreleasepool(invoking: hashChunk) {}
+        #else
+        while hashChunk() {}
+        #endif
         return hash.finalize().map { String($0 >> 4, radix: 16) + String($0 & 15, radix: 16) }.joined()
     }
 

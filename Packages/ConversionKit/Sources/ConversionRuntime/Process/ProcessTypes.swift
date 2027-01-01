@@ -1,4 +1,8 @@
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 
 /// How much of one output stream a finished `ProcessResult` keeps in memory.
@@ -60,11 +64,18 @@ public struct ProcessRequest: Sendable {
     }
 
     /// A predictable environment: stable parsing locale and a system-only PATH.
-    /// Nothing from the user's shell or the app's launch environment is propagated.
-    public static let minimalEnvironment: [String: String] = [
-        "LC_ALL": "C",
-        "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
-    ]
+    /// Nothing from the user's shell or the app's launch environment is propagated, except `HOME` on Linux.
+    public static let minimalEnvironment: [String: String] = {
+        var environment = [
+            "LC_ALL": "C",
+            "PATH": "/usr/bin:/bin:/usr/sbin:/sbin",
+        ]
+        #if os(Linux)
+        // Fontconfig finds the person's own fonts through it (burned-in subtitles).
+        environment["HOME"] = ProcessInfo.processInfo.environment["HOME"]
+        #endif
+        return environment
+    }()
 }
 
 public enum ProcessEvent: Sendable {
@@ -144,7 +155,9 @@ public struct ProcessLaunchError: Error, Sendable, Hashable, CustomStringConvert
         case ENOENT, ENOTDIR: .notFound
         case EACCES, EPERM: .permissionDenied
         case ENOEXEC: .badExecutableFormat
-        case EBADARCH: .badArchitecture
+        #if canImport(Darwin)
+        case EBADARCH: .badArchitecture // Linux reports ENOEXEC.
+        #endif
         case EAGAIN, ENOMEM, EMFILE, ENFILE: .resourceExhausted
         default: .other
         }

@@ -12,7 +12,8 @@ func ffmpeg9Capabilities() throws -> CapabilitySet {
 }
 
 /// Both VideoToolbox encoders passed their smoke test (M7); hardware gating is tested separately.
-let hardwareUsable: [EncoderID: HardwareStatus] = [.h264VideoToolbox: .usable, .hevcVideoToolbox: .usable]
+let hardwareUsable: [EncoderID: HardwareStatus] = [.h264VideoToolbox: .usable, .hevcVideoToolbox: .usable,
+                                                     .h264VAAPI: .usable, .hevcVAAPI: .usable]
 
 func planned(_ name: String, preset: Preset, capabilities caps: CapabilitySet?, hardware: [EncoderID: HardwareStatus] = hardwareUsable,
              edit: (inout ConversionDraft.Settings) -> Void = { _ in }) throws -> Planner.Outcome {
@@ -50,6 +51,7 @@ struct FormatProfileTests {
         .libvpxVP9: ["crf", "deadline", "cpu-used", "row-mt"], .libvpx: ["deadline", "cpu-used"],
         .libsvtav1: ["crf", "preset"], .proresKS: ["profile"],
         .h264VideoToolbox: ["allow_sw", "profile"], .hevcVideoToolbox: ["allow_sw", "profile"], .gif: [],
+        .h264VAAPI: ["rc_mode", "profile"], .hevcVAAPI: ["rc_mode", "profile"],
     ]
 
     /// Spec section 8.2 (D23): options are validated against encoder help fixtures, not assumed from versions.
@@ -57,10 +59,11 @@ struct FormatProfileTests {
         #expect(Set(Self.requiredOptions.keys) == Set(ProfileRegistry.videoEncoders.keys), "every profile lists its options")
         for profile in ProfileRegistry.videoEncoders.values {
             let required = Self.requiredOptions[profile.encoder] ?? []
-            let help = try #require(EncoderHelp.parse(fixture("ffmpeg-9.0.2", "help-encoder-\(profile.encoder.rawValue)"), encoder: profile.encoder.rawValue),
+            let vaapi = profile.uploadFilter(hdr: false) != nil // Listed only by FFmpeg on Linux, which reads frames from the card.
+            let help = try #require(EncoderHelp.parse(fixture(vaapi ? "ffmpeg-8.1.4" : "ffmpeg-9.0.2", "help-encoder-\(profile.encoder.rawValue)"), encoder: profile.encoder.rawValue),
                                     "\(profile.encoder) help fixture")
             #expect(help.optionNames.isSuperset(of: required), "\(profile.encoder): missing \(required.subtracting(help.optionNames))")
-            #expect(help.pixelFormats.contains(profile.pixelFormat), "\(profile.encoder) pixel format \(profile.pixelFormat)")
+            #expect(help.pixelFormats.contains(vaapi ? "vaapi" : profile.pixelFormat), "\(profile.encoder) pixel format \(profile.pixelFormat)")
         }
         let opus = try #require(EncoderHelp.parse(fixture("ffmpeg-9.0.2", "help-encoder-libopus"), encoder: "libopus"))
         #expect(opus.sampleRates.contains(ProfileRegistry.audioEncoders[.libopus]!.sampleRate!))

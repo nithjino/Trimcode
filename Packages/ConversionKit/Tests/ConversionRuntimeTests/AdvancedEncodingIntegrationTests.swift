@@ -171,7 +171,8 @@ struct AdvancedEncodingIntegrationTests: IntegrationSuite {
 
     // MARK: Hardware
 
-    @Test func videoToolboxIsSmokeTestedAndItsOutputsVerified() async throws {
+    @Test(.disabled(if: isLinux, "VideoToolbox is Apple only"))
+    func videoToolboxIsSmokeTestedAndItsOutputsVerified() async throws {
         let scratch = try Scratch()
         let out = try destination(scratch)
         let service = await toolchain()
@@ -197,6 +198,39 @@ struct AdvancedEncodingIntegrationTests: IntegrationSuite {
             #expect(try await check(output.path, hardwarePlan.expected) == nil, "\(hardwarePlan.video!.encoder)")
         }
         #expect(files(out) == ["av-basic-converted.mov", "av-basic-converted.mp4"])
+    }
+
+    /// L8: each conversion's own final check compares the size, pixel format, length, and tags.
+    @Test(.enabled(if: hasGraphicsCard, "needs /dev/dri/renderD128"), arguments: [EncoderID.h264VAAPI, .hevcVAAPI])
+    func vaapiConvertsEveryKindOfEdit(encoder: EncoderID) async throws {
+        let scratch = try Scratch()
+        let out = try destination(scratch)
+        let service = await toolchain()
+        let snapshot = await service.validatedSnapshot()
+        let ffmpeg = try #require(snapshot.discovery.ffmpeg.resolved?.path)
+        let statuses = await HardwareEncoderCheck(runner: runner).check(ffmpegPath: ffmpeg, toolchain: try #require(snapshot.fingerprint),
+                                                                         capabilities: snapshot.capabilities?.capabilities)
+        #expect(statuses[encoder] == .usable, "\(statuses)")
+        guard statuses[encoder] == .usable else { return }
+        let edits: [(String, (inout EditRecipe) -> Void)] = [
+            ("plain", { _ in }),
+            ("1080p", { $0.resize = .exact(width: 1920, height: 1080) }),
+            ("4K", { $0.resize = .exact(width: 3840, height: 2160) }),
+            ("odd", { $0.resize = .exact(width: 854, height: 482); $0.rotation = .clockwise90 }),
+            ("timeline", { $0.speed = PlaybackSpeed(Rational(2, 1)!); $0.resize = .exact(width: 1920, height: 1080) }),
+        ]
+        for (name, edit) in edits {
+            let (hardwarePlan, _) = try await plan(PlanningFixtures.path("av-basic"), destination: out, service: service,
+                                                   preset: PresetRegistry.generalMP4, hardware: statuses) {
+                $0 = FormatChanges.changeVideoEncoder($0, to: encoder).settings
+                $0.outputFileName = "\(name).mp4"
+                edit(&$0.edits)
+            }
+            let job = ConversionJob(plan: hardwarePlan, runner: runner, toolchain: service, outputArea: OutputArea(minimumFreeBytes: 1))
+            let (outcome, _) = await run(job)
+            guard case .completed = outcome else { Issue.record("\(name): \(outcome)"); continue }
+        }
+        #expect(files(out).count == edits.count)
     }
 
     // MARK: Stream copy

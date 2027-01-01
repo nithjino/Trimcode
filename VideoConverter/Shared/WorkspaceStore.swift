@@ -419,7 +419,7 @@ final class WorkspaceStore {
     /// an inspected video with a known length.
     var selectedJoin: (first: String, clips: [JoinedClip])? {
         let sources = selectedItems.compactMap { item in if case .source(let id) = item { source(id) } else { nil } }
-            .sorted { $0.fileName.localizedStandardCompare($1.fileName) == .orderedAscending }
+            .sorted { ($0.fileName as NSString).localizedStandardCompare($1.fileName) == .orderedAscending }
         guard sources.count >= 2, let first = sources.first, first.asset != nil else { return nil }
         let clips = sources.dropFirst().compactMap { $0.asset.flatMap(JoinedClip.init) }
         return clips.count == sources.count - 1 ? (first.id, clips) : nil

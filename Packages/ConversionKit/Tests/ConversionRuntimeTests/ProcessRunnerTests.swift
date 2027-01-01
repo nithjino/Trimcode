@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing
@@ -33,7 +37,8 @@ struct ProcessRunnerTests {
 
     @Test func environmentIsMinimalAndStdinClosed() async throws {
         let env = try await runner.run(ProcessRequest(executable: URL(filePath: "/usr/bin/env"), arguments: []))
-        #expect(Set(text(env.standardOutput).split(separator: "\n").map(String.init)) == ["LC_ALL=C", "PATH=/usr/bin:/bin:/usr/sbin:/sbin"])
+        #expect(Set(text(env.standardOutput).split(separator: "\n").map(String.init)) == Set(ProcessRequest.minimalEnvironment.map { "\($0)=\($1)" }))
+        #expect(Set(ProcessRequest.minimalEnvironment.keys) == (isLinux ? ["LC_ALL", "PATH", "HOME"] : ["LC_ALL", "PATH"]))
         let cat = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/cat"), arguments: [], timeout: .seconds(5)))
         #expect(cat.succeeded)
         #expect(cat.standardOutput.isEmpty)
@@ -45,8 +50,24 @@ struct ProcessRunnerTests {
         #expect(text(result.standardOutput).hasSuffix(scratch.root.lastPathComponent + "\n"))
     }
 
+    #if os(Linux)
+    static var runsAtNormalPriority: Bool { getpriority(__priority_which_t(PRIO_PROCESS.rawValue), 0) < 10 }
+    #else
+    static var runsAtNormalPriority: Bool { getpriority(PRIO_DARWIN_PROCESS, 0) == 0 }
+    #endif
+
+    /// A descriptor opened elsewhere without close-on-exec must not reach the child.
+    @Test func extraDescriptorsAreClosedInTheChild() async throws {
+        let descriptor = fcntl(0, F_DUPFD, 100)
+        try #require(descriptor >= 100)
+        defer { close(descriptor) }
+        let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "ls /dev/fd"]))
+        let open = Set(text(result.standardOutput).split(separator: "\n").map(String.init))
+        #expect(open.isSuperset(of: ["0", "1", "2"]) && !open.contains("\(descriptor)"), "\(open)")
+    }
+
     // Under `taskpolicy -b` every child already runs at the lowest priority, so there is nothing to compare.
-    @Test(.enabled(if: getpriority(PRIO_DARWIN_PROCESS, 0) == 0, "The test run itself is at background priority"))
+    @Test(.enabled(if: runsAtNormalPriority, "The test run itself is at background priority"))
     func lowPriorityChildRunsBelowNormalPriority() async throws {
         func priority(low: Bool) async throws -> Int? {
             let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "ps -o pri= -p $$"],

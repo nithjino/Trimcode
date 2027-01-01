@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -128,19 +132,28 @@ struct ConversionJobIntegrationTests: IntegrationSuite {
         #expect(space.kind == .insufficientSpace)
     }
 
-    @Test func diskFullDuringEncodingNeverPublishes() async throws {
+    /// Linux can't mount an image without root: `scripts/test-integration.sh` runs this test in its own
+    /// namespace with a 24 MB disk and passes its path.
+    static let smallDisk = ProcessInfo.processInfo.environment["VC_SMALL_DISK"]
+
+    @Test(.enabled(if: !isLinux || smallDisk != nil, "Set VC_SMALL_DISK to an empty 24 MB disk (scripts/test-integration.sh)"))
+    func diskFullDuringEncodingNeverPublishes() async throws {
         let scratch = try Scratch()
         let image = scratch.path("full.dmg")
-        let mount = scratch.path("Full Volume")
-        try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: false)
+        let mount = Self.smallDisk ?? scratch.path("Full Volume")
         let hdiutil = URL(filePath: "/usr/bin/hdiutil")
-        let create = try await runner.run(ProcessRequest(executable: hdiutil, arguments: ["create", "-size", "24m", "-fs", "APFS",
-                                                                                          "-volname", "VCDiskFull", "-layout", "NONE", image], timeout: .seconds(60)))
-        try #require(create.succeeded, "hdiutil create: \(text(create.standardError))")
-        let attach = try await runner.run(ProcessRequest(executable: hdiutil, arguments: ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, image],
-                                                         timeout: .seconds(60)))
-        try #require(attach.succeeded, "hdiutil attach: \(text(attach.standardError))")
-        defer { _ = try? Process.run(hdiutil, arguments: ["detach", "-force", mount]).waitUntilExit() }
+        if Self.smallDisk == nil {
+            try FileManager.default.createDirectory(atPath: mount, withIntermediateDirectories: false)
+            let create = try await runner.run(ProcessRequest(executable: hdiutil, arguments: ["create", "-size", "24m", "-fs", "APFS",
+                                                                                              "-volname", "VCDiskFull", "-layout", "NONE", image], timeout: .seconds(60)))
+            try #require(create.succeeded, "hdiutil create: \(text(create.standardError))")
+            let attach = try await runner.run(ProcessRequest(executable: hdiutil, arguments: ["attach", "-nobrowse", "-noautoopen", "-mountpoint", mount, image],
+                                                             timeout: .seconds(60)))
+            try #require(attach.succeeded, "hdiutil attach: \(text(attach.standardError))")
+        }
+        defer {
+            if Self.smallDisk == nil { _ = try? Process.run(hdiutil, arguments: ["detach", "-force", mount]).waitUntilExit() }
+        }
 
         // Incompressible noise makes the H.264 output far larger than the volume.
         let source = scratch.path("noise.mp4")

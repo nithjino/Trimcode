@@ -17,12 +17,13 @@ struct TimelineStripView: View {
     private static let space = "timelineStrip"
 
     private var strip: TimelineStrip? { model.strips[sourceID] }
-    private var trimEditable: Bool { preview.canEditTrim && edits.segments.isEmpty }
-    private var start: MediaTime { edits.trim?.start ?? .zero }
-    private var end: MediaTime { edits.trim?.end ?? duration }
-    private var kept: [TimeRange] {
-        edits.segments.isEmpty ? [TimeRange(start: start, end: end)].compactMap { $0 } : edits.segments
+    private var editing: TimelineEditing {
+        TimelineEditing(model: model, sourceID: sourceID, asset: asset, duration: duration, edits: edits, compiled: compiled,
+                        video: video, preview: preview)
     }
+    private var trimEditable: Bool { editing.trimEditable }
+    private var start: MediaTime { editing.start }
+    private var end: MediaTime { editing.end }
 
     var body: some View {
         GeometryReader { proxy in
@@ -77,13 +78,13 @@ struct TimelineStripView: View {
             // What the edits leave out is dimmed.
             Canvas { context, size in
                 var dimmed = Path(CGRect(origin: .zero, size: size))
-                for range in kept {
+                for range in editing.kept {
                     let rect = CGRect(x: x(range.start, size.width), y: 0, width: x(range.end, size.width) - x(range.start, size.width), height: size.height)
                     dimmed = dimmed.subtracting(Path(rect))
                 }
                 context.fill(dimmed, with: .color(.black.opacity(0.65)))
                 if edits.segments.count > 1 {
-                    for range in kept {
+                    for range in editing.kept {
                         let rect = CGRect(x: x(range.start, size.width), y: 1, width: max(x(range.end, size.width) - x(range.start, size.width), 2), height: size.height - 2)
                         context.stroke(Path(rect), with: .color(.yellow), lineWidth: 2)
                     }
@@ -127,26 +128,9 @@ struct TimelineStripView: View {
     private func x(_ time: MediaTime, _ width: CGFloat) -> CGFloat { CGFloat(time.seconds / duration.seconds) * width }
 
     /// The time under `x`, on a frame boundary; the far right is the end itself.
-    private func time(at x: CGFloat, width: CGFloat) -> MediaTime {
-        let fraction = min(max((x - Self.handleWidth) / width, 0), 1)
-        if fraction == 1 { return duration }
-        let time = MediaTime(value: Int64(fraction * duration.seconds * 1000), timescale: 1000) ?? .zero
-        return time.roundedDown(to: MediaTime.stepFor(video).step) ?? time
-    }
+    private func time(at x: CGFloat, width: CGFloat) -> MediaTime { editing.time(atFraction: Double((x - Self.handleWidth) / width)) }
 
-    private func seek(to time: MediaTime) {
-        let last = duration.subtracting(MediaTime.stepFor(video).step) ?? .zero
-        preview.seek(toSource: min(max(time, .zero), max(last, .zero)), edits: compiled)
-    }
+    private func seek(to time: MediaTime) { editing.seek(to: time) }
 
-    /// Moves one edge, stopping a frame before the other, and shows the frame there.
-    private func setTrim(start newStart: MediaTime? = nil, end newEnd: MediaTime? = nil) {
-        guard trimEditable else { return }
-        let step = MediaTime.stepFor(video).step
-        let from = newStart.map { min(max($0, .zero), end.subtracting(step) ?? .zero) } ?? start
-        let to = newEnd.map { max(min($0, duration), start.adding(step) ?? duration) } ?? end
-        guard let range = TimeRange(start: from, end: to) else { return }
-        TrimBar.store(range, model: model, sourceID: sourceID, asset: asset, coalescing: true)
-        seek(to: newStart != nil ? from : to.subtracting(step) ?? to)
-    }
+    private func setTrim(start: MediaTime? = nil, end: MediaTime? = nil) { editing.setTrim(start: start, end: end) }
 }

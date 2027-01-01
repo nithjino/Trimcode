@@ -1,8 +1,13 @@
+#if canImport(AVFoundation)
 import AVFoundation
+#endif
 import ConversionCore
 import ConversionRuntime
 import Foundation
 import Testing
+#if os(Linux)
+@testable import Trimcode
+#endif
 
 /// Code review R13: a source (or crop) still depends on the time, the selected video track,
 /// and the tools — so switching tracks at the same time asks for the other track's frame, and an
@@ -103,6 +108,7 @@ struct StillKeyTests {
         #expect(preview.editedTime == MediaTime(value: 179, timescale: 30))
     }
 
+    #if canImport(AVFoundation)
     @Test func sourceSeekSkipsTheCurrentOrPendingPosition() {
         let current = CMTime(value: 90, timescale: 30)
         let later = MediaTime.seconds(4)
@@ -111,6 +117,7 @@ struct StillKeyTests {
         #expect(PreviewModel.sourceSeekTarget(later, current: current, pending: nil) == CMTime(value: 4, timescale: 1))
         #expect(PreviewModel.sourceSeekTarget(time, current: current, pending: later) == CMTime(value: 3, timescale: 1))
     }
+    #endif
 
     @Test func trimEditingRequiresSourceMode() {
         let preview = PreviewModel(sourceID: asset.id, sourceURL: URL(filePath: asset.source.path))

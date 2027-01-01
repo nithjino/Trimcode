@@ -1,5 +1,9 @@
 import ConversionRuntime
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Observation
 import Synchronization
@@ -72,7 +76,11 @@ final class LogSink: Sendable {
     init(store: AppLog) {
         deliver = { [store] entry in Task { @MainActor in store.append(entry) } }
         // A closed pipe on standard error must not stop the app (SIGPIPE); writes then fail quietly.
+        #if canImport(Darwin)
         _ = fcntl(STDERR_FILENO, F_SETNOSIGPIPE, 1)
+        #else
+        signal(SIGPIPE, SIG_IGN) // Children get the default back (`Spawner`).
+        #endif
     }
 
     func record(_ category: LogEntry.Category, _ message: String, details: String? = nil, isError: Bool = false) {
@@ -124,7 +132,7 @@ final class LogSink: Sendable {
     private static func writeToStandardError(_ text: String) {
         var bytes = Array(text.utf8)[...]
         while !bytes.isEmpty {
-            let written = bytes.withUnsafeBytes { Darwin.write(STDERR_FILENO, $0.baseAddress, $0.count) }
+            let written = bytes.withUnsafeBytes { write(STDERR_FILENO, $0.baseAddress, $0.count) }
             if written > 0 {
                 bytes = bytes.dropFirst(written)
             } else if written < 0, errno == EINTR {

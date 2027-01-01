@@ -39,7 +39,7 @@ struct QueueIntegrationTests: IntegrationSuite {
                                                      planID: UUID().uuidString) else {
             throw PlanningFixtures.Failure("not planned")
         }
-        return QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: try? URL(filePath: source).bookmarkData())
+        return QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: QueueJob.bookmark(URL(filePath: source)))
     }
 
     func check(_ path: String, _ expected: ExpectedOutput) async throws(CancellationError) -> [String]? {

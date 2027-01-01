@@ -8,7 +8,7 @@ public enum ToolVersionSupport: Sendable, Hashable, Codable {
 
     /// Major versions whose fixtures passed on a recorded host. Update together with
     /// docs/TOOLCHAIN.md and the evidence in IMPLEMENTATION_STATUS.md.
-    public static let testedMajors: Set<Int> = [9]
+    public static let testedMajors: Set<Int> = [8, 9]
 
     public static func classify(_ versionText: String) -> ToolVersionSupport {
         guard let major = majorVersion(versionText) else {

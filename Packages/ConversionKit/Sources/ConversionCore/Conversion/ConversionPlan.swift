@@ -26,6 +26,8 @@ public enum VideoFilter: Sendable, Hashable, Codable {
     case toneMapToSDR(hlg: Bool)
     /// Writes the BT.2020 PQ or HLG tags an HDR source leaves out (D51); samples don't change.
     case tagHDR(hlg: Bool)
+    /// Hands the finished frames to the graphics card for a VAAPI encoder; always the very last.
+    case uploadToGPU(format: String)
 
     var graphSyntax: String {
         switch self {
@@ -56,6 +58,7 @@ public enum VideoFilter: Sendable, Hashable, Codable {
             "split[pal0][pal1];[pal0]palettegen=max_colors=\(colors):stats_mode=diff[pal2];[pal1][pal2]paletteuse=dither=bayer:bayer_scale=3"
         case .tagHDR(let hlg):
             "setparams=color_primaries=bt2020:color_trc=\(hlg ? "arib-std-b67" : "smpte2084"):colorspace=bt2020nc"
+        case .uploadToGPU(let format): "format=\(format),hwupload"
         case .toneMapToSDR(let hlg):
             "zscale=tin=\(hlg ? "arib-std-b67" : "smpte2084"):pin=bt2020:min=bt2020nc:t=linear:npl=100,format=gbrpf32le,"
                 + "zscale=p=bt709,tonemap=tonemap=hable:desat=0,zscale=t=bt709:m=bt709:r=tv,format=yuv420p10le"

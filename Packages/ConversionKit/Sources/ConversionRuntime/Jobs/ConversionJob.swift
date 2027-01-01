@@ -1,5 +1,10 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import CLinux
+import Glibc
+#endif
 import Foundation
 import Synchronization
 
@@ -103,13 +108,17 @@ public final class ConversionJob: Sendable, Identifiable {
         }
         precondition(first, "an attempt runs once; retry creates a new ConversionJob")
 
+        #if canImport(Darwin)
         // Keep idle sleep from interrupting the export; display sleep stays allowed (section 10).
         let activity = ProcessInfo.processInfo.beginActivity(
             options: [.userInitiated, .idleSystemSleepDisabled],
             reason: "Converting \(plan.outputFileName)"
         )
+        #endif
         let outcome = await execute()
+        #if canImport(Darwin)
         ProcessInfo.processInfo.endActivity(activity)
+        #endif
         continuation.yield(.finished(outcome))
         continuation.finish()
         return outcome
@@ -289,7 +298,7 @@ public final class ConversionJob: Sendable, Identifiable {
                 }
                 let hardware = plan.video?.encoder.isHardware == true
                 throw .failed(.encodeFailed, message: "FFmpeg could not convert “\(plan.source.fileName)”\(passCount == 2 ? " (pass \(number) of 2)" : "").",
-                              recovery: hardware ? "The Mac's video hardware failed. Retry with the software encoder, or choose another preset."
+                              recovery: hardware ? "The \(PlatformText.computer)'s video hardware failed. Retry with the software encoder, or choose another preset."
                                                  : "Review the settings or try another preset. Details show FFmpeg's message.")
             }
         }
@@ -317,13 +326,19 @@ public final class ConversionJob: Sendable, Identifiable {
         if isCancelRequested { throw .canceled(.verifying) }
         // The file keeps the source's dates, so it sorts beside the recording (D32). Set before its
         // identity is journaled below. Cosmetic: a failure here never fails the conversion.
+        #if canImport(Darwin) // Linux can't set a creation date.
         if let created = (try? FileManager.default.attributesOfItem(atPath: plan.source.path))?[.creationDate] {
             try? FileManager.default.setAttributes([.creationDate: created], ofItemAtPath: attempt.stagedOutput)
         }
+        #endif
         // The modification time to the nanosecond: `Date` (a Double) rounds it, so the copy wouldn't match.
         var status = stat()
         if stat(plan.source.path, &status) == 0 {
+            #if os(Linux)
+            let times = [timespec(tv_sec: 0, tv_nsec: utimeOmit), status.st_mtim]
+            #else
             let times = [timespec(tv_sec: 0, tv_nsec: Int(UTIME_OMIT)), status.st_mtimespec]
+            #endif
             _ = utimensat(AT_FDCWD, attempt.stagedOutput, times, 0)
         }
 
@@ -498,7 +513,7 @@ public final class ConversionJob: Sendable, Identifiable {
 
     private func journalFailure(_ diagnostics: JobDiagnostics) -> JobOutcome {
         failure(.internalError, "Trimcode couldn't record this conversion's progress on disk, so it stopped before going further.",
-                "Check that your startup disk has free space and that Trimcode's Application Support folder is writable, then convert again.",
+                "Check that your \(PlatformText.systemDisk) has free space and that Trimcode's \(PlatformText.supportFolder) is writable, then convert again.",
                 diagnostics)
     }
 
@@ -516,7 +531,7 @@ public final class ConversionJob: Sendable, Identifiable {
                     "Choose a folder you can write to.", diagnostics)
         case .unsupportedVolume?:
             failure(.destinationUnsupported, areaError?.errorDescription ?? "",
-                    "Export to a folder on this Mac, then copy the file.", diagnostics)
+                    "Export to a folder on this \(PlatformText.computer), then copy the file.", diagnostics)
         case .insufficientSpace(let available)?:
             failure(.insufficientSpace,
                     "There is not enough free space at the destination (\(ByteCountFormatter.string(fromByteCount: available, countStyle: .file)) available).",

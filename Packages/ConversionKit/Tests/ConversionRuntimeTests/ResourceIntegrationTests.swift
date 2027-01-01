@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Synchronization
 import Testing
@@ -19,12 +23,18 @@ struct ResourceIntegrationTests: IntegrationSuite {
 
     /// This process's physical footprint (what Activity Monitor shows as Memory).
     static func footprint() -> Int64 {
+        #if os(Linux)
+        let status = (try? String(contentsOfFile: "/proc/self/status", encoding: .utf8)) ?? ""
+        let line = status.split(separator: "\n").first { $0.hasPrefix("RssAnon:") } ?? ""
+        return (Int64(line.filter(\.isNumber)) ?? 0) * 1024
+        #else
         var info = task_vm_info_data_t()
         var count = mach_msg_type_number_t(MemoryLayout<task_vm_info_data_t>.size / MemoryLayout<natural_t>.size)
         let result = withUnsafeMutablePointer(to: &info) {
             $0.withMemoryRebound(to: integer_t.self, capacity: Int(count)) { task_info(mach_task_self_, task_flavor_t(TASK_VM_INFO), $0, &count) }
         }
         return result == KERN_SUCCESS ? Int64(info.phys_footprint) : 0
+        #endif
     }
 
     func job(seconds: Int, scratch: Scratch) async throws -> (ConversionJob, ConversionPlan, String) {

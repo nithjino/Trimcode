@@ -1,0 +1,5 @@
+module CLinux [system] {
+    header "shim.h"
+    link "fontconfig"
+    export *
+}

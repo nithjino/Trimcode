@@ -3,6 +3,9 @@ import ConversionRuntime
 import Foundation
 import Synchronization
 import Testing
+#if os(Linux)
+@testable import Trimcode
+#endif
 
 /// Test-only helpers for the app's own types. This bundle compiles the app sources directly
 /// (no host app is launched), so tests use internal types without starting the UI.

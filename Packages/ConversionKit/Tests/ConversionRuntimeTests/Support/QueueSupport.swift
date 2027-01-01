@@ -29,7 +29,7 @@ enum QueueFixtures {
             throw PlanningFixtures.Failure("av-basic did not plan")
         }
         return QueueJob(plan: plan, asset: asset, settings: draft.settings,
-                        sourceBookmark: try? URL(filePath: source).bookmarkData())
+                        sourceBookmark: QueueJob.bookmark(URL(filePath: source)))
     }
 }
 

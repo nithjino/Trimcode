@@ -8,6 +8,15 @@ let strictSettings: [SwiftSetting] = [
     .treatAllWarnings(as: .error),
 ]
 
+// Pango, Cairo, Fontconfig, GLib, and a few GNU calls. The Mac build never sees this target.
+#if os(Linux)
+let linuxTargets: [Target] = [.systemLibrary(name: "CLinux", pkgConfig: "pangocairo", providers: [.yum(["pango-devel", "fontconfig-devel"])])]
+let linuxDependencies: [Target.Dependency] = ["CLinux"]
+#else
+let linuxTargets: [Target] = []
+let linuxDependencies: [Target.Dependency] = []
+#endif
+
 let package = Package(
     name: "ConversionKit",
     platforms: [.macOS("26.0")],
@@ -15,14 +24,14 @@ let package = Package(
         .library(name: "ConversionCore", targets: ["ConversionCore"]),
         .library(name: "ConversionRuntime", targets: ["ConversionRuntime"]),
     ],
-    targets: [
+    targets: linuxTargets + [
         .target(
             name: "ConversionCore",
             swiftSettings: strictSettings
         ),
         .target(
             name: "ConversionRuntime",
-            dependencies: ["ConversionCore"],
+            dependencies: ["ConversionCore"] + linuxDependencies,
             swiftSettings: strictSettings
         ),
         .testTarget(

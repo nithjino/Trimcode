@@ -4,8 +4,9 @@ Convert a video and make simple edits in the same window. Trim it, crop it,
 blur a license plate or add a caption, then export the format you need. You
 don't have to open a video editor first.
 
-It's a native Mac app written in SwiftUI. It uses the `ffmpeg` and `ffprobe`
-you already have, and it never bundles, downloads or installs its own copy.
+It's a native Mac app written in SwiftUI, and a native [Linux app](#linux)
+written with GTK. Both use the `ffmpeg` and `ffprobe` you already have, and
+never bundle, download or install their own copy.
 
 ![Trimcode with a trimmed source in the preview and the output settings in the inspector](images/1.png)
 
@@ -118,11 +119,32 @@ Run the unit tests with:
 They don't need FFmpeg. Tests that run a real FFmpeg are skipped unless you
 set `VC_FFMPEG` and `VC_FFPROBE` to absolute paths.
 
+## Linux
+
+The Linux app is built for Fedora 44 and GNOME, and shares its engine with the
+Mac app. You build it yourself:
+
+```bash
+sudo dnf install swift-lang gtk4-devel libadwaita-devel pango-devel cairo-devel fontconfig-devel
+./scripts/install-linux.sh
+```
+
+The script builds the app and installs it for your user, without `sudo`. It
+needs FFmpeg 8 or 9 from [RPM Fusion](https://rpmfusion.org), because Fedora's
+own `ffmpeg-free` has no x264 or x265. H.264 and HEVC can also be encoded on an
+AMD graphics card.
+
+Subtitles from speech need an FFmpeg with the `whisper` filter, which RPM
+Fusion's doesn't have. With Docker or Podman, `./scripts/build-ffmpeg-linux.sh`
+builds one in your home folder, next to the system's FFmpeg. Pick it in
+**Settings › Tools**.
+
 ## Project layout
 
 | Path | Contents |
 |---|---|
-| `VideoConverter/` | The SwiftUI app |
+| `VideoConverter/` | The SwiftUI app. Both apps compile `Shared/` |
+| `Linux/` | The GTK app, its tests, launcher file and icon |
 | `Packages/ConversionKit/Sources/ConversionCore` | Media models, presets, edit timelines and FFmpeg arguments, with no UI or processes |
 | `Packages/ConversionKit/Sources/ConversionRuntime` | Running FFmpeg, finding tools, previews, jobs and the queue |
 | `Packages/ConversionKit/Tests` | Swift Testing suites and recorded FFmpeg output |

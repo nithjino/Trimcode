@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -479,7 +483,8 @@ struct QueueTests {
         await eventually { if case .completed? = await queue.state(b.id) { true } else { false } }
     }
 
-    @Test func manualRelinkPersistsTheReplacementBookmark() async throws {
+    @Test(.disabled(if: isLinux, "Linux Foundation has no bookmarks"))
+    func manualRelinkPersistsTheReplacementBookmark() async throws {
         let scratch = try Scratch()
         let (queue, source) = try setup(scratch, factory: AttemptFactory())
         await queue.start()
@@ -501,7 +506,8 @@ struct QueueTests {
         #expect(relocated.plan.source.fileName == "moved.mp4")
     }
 
-    @Test func movedSourceIsFoundThroughItsBookmarkButAChangedOneIsNot() throws {
+    @Test(.disabled(if: isLinux, "Linux Foundation has no bookmarks"))
+    func movedSourceIsFoundThroughItsBookmarkButAChangedOneIsNot() throws {
         let scratch = try Scratch()
         let source = scratch.path("clip.mp4")
         try Data("video bytes".utf8).write(to: URL(filePath: source))

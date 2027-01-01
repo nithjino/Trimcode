@@ -53,6 +53,9 @@ public enum FFmpegArguments {
             "-v", "error",
             "-n", // Never overwrite, even inside staging.
         ]
+        let encoderProfile = lossless ? nil : video.flatMap { ProfileRegistry.videoEncoders[$0.encoder] }
+        arguments += encoderProfile?.deviceArguments ?? []
+        let upload = encoderProfile?.uploadFilter(hdr: video?.hdr != nil).map { [$0] } ?? []
 
         let graph: TimelineGraph.Graph?
         if let timeline = plan.timeline {
@@ -61,7 +64,7 @@ public enum FFmpegArguments {
             guard let (inputs, built) = self.timeline(timeline, path: inputPath, videoStreamIndex: video?.streamIndex ?? 0,
                                                       clearsDisplayMatrix: video?.clearsDisplayMatrix ?? false, filters: video?.filters ?? [],
                                                       includeAudio: !analysis && plan.audio != nil, includeVideo: video != nil,
-                                                      assets: assets) else { return nil }
+                                                      extraVideo: upload, assets: assets) else { return nil }
             arguments += inputs
             graph = built
             arguments += ["-filter_complex", built.text]
@@ -111,8 +114,9 @@ public enum FFmpegArguments {
             // FFmpeg's MP4/MOV writer leaves the Dolby Vision record out unless asked.
             if video.hdr?.dolbyVisionProfile != nil, plan.container.fastStart { arguments += ["-strict", "unofficial"] }
         } else if let video {
-            if graph == nil, !video.filters.isEmpty {
-                arguments += ["-filter:v", VideoFilter.chain(video.filters)]
+            let filters = video.filters + upload
+            if graph == nil, !filters.isEmpty {
+                arguments += ["-filter:v", VideoFilter.chain(filters)]
             }
             // The encoder uses the filter's time base, not FFmpeg's default 1/(guessed frame rate).
             // That default merged frames 2× apart into duplicate timestamps in a timeline (M8

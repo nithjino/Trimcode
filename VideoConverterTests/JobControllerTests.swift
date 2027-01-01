@@ -2,6 +2,9 @@ import ConversionCore
 import ConversionRuntime
 import Foundation
 import Testing
+#if os(Linux)
+@testable import Trimcode
+#endif
 
 @Suite("Job controller")
 @MainActor

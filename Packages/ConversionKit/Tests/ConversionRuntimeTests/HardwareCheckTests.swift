@@ -70,14 +70,15 @@ struct HardwareCheckTests {
 
     /// M9: fonts an ASS file asks for that this Mac lacks are reported for substitution.
     @Test func missingSubtitleFontsAreReported() {
+        let installed = isLinux ? "Liberation Sans" : "Helvetica"
         let ass = """
             [V4+ Styles]
             Format: Name, Fontname, Fontsize, PrimaryColour
-            Style: Default,Helvetica,40,&H00FFFFFF
+            Style: Default,\(installed),40,&H00FFFFFF
             Style: Sign,VCNoSuchFont Regular,30,&H00FFFFFF
-            Style: Again,Helvetica,20,&H00FFFFFF
+            Style: Again,\(installed),20,&H00FFFFFF
             """
-        #expect(SubtitleFonts.requested(inASS: ass) == ["Helvetica", "VCNoSuchFont Regular"])
+        #expect(SubtitleFonts.requested(inASS: ass) == [installed, "VCNoSuchFont Regular"])
         #expect(SubtitleFonts.missing(inASS: ass) == ["VCNoSuchFont Regular"])
     }
 

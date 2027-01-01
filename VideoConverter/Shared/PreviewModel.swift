@@ -1,8 +1,6 @@
-import AppKit
-import AVFoundation
-import CoreVideo
 import ConversionCore
 import ConversionRuntime
+import Foundation
 import Observation
 
 /// Preview state for the selected source (specification section 10). "Source" and "Edited" are
@@ -54,7 +52,7 @@ final class PreviewModel {
         var url: URL
         /// Edited time of the sample's first frame.
         var window: TimeRange
-        var player: AVPlayer
+        var player: PreviewPlayer
     }
 
     let sourceID: String
@@ -63,13 +61,13 @@ final class PreviewModel {
     private var jumpingToEdited = false
     var cropEditing = false
     private(set) var playability: Playability = .checking
-    private(set) var player: AVPlayer?
+    private(set) var player: PreviewPlayer?
     /// Scrub position for FFmpeg source stills (when AVPlayer can't play) and crop editing.
     var sourceTime: MediaTime = .zero
     /// Position on the edited (output) timeline.
     var editedTime: MediaTime = .zero
-    private var sourceStill: (key: StillKey, image: NSImage)?
-    private var editedStill: (key: StillKey, image: NSImage)?
+    private var sourceStill: (key: StillKey, image: StillImage)?
+    private var editedStill: (key: StillKey, image: StillImage)?
     private var stillState: StillState = .idle
     private var stillStateKey: StillKey?
     private(set) var sample: Sample?
@@ -88,9 +86,8 @@ final class PreviewModel {
     var trimPlayhead: MediaTime? { canEditTrim ? currentSourceTime : nil }
 
     func loadPlayer() async {
-        let asset = AVURLAsset(url: sourceURL)
-        if (try? await asset.load(.isPlayable)) == true {
-            player = AVPlayer(playerItem: AVPlayerItem(asset: asset))
+        if let playable = await PreviewPlayer.source(sourceURL) {
+            player = playable
             if sourceTime != .zero { seekSource(to: sourceTime) }
             playability = .playable
         } else {
@@ -164,32 +161,27 @@ final class PreviewModel {
 
     private var currentSourceTime: MediaTime? {
         if cropEditing || playability != .playable { return sourceTime }
-        return pendingSourceSeek?.time ?? player?.currentTime().mediaTime
+        return pendingSourceSeek?.time ?? player?.playbackTime
     }
 
-    var playheadPlayer: AVPlayer? {
+    var playheadPlayer: PreviewPlayer? {
         if cropEditing { return nil }
         return mode == .source ? player : sample?.player
     }
 
-    private var observedPlayback: (player: AVPlayer, time: MediaTime)?
+    private var observedPlayback: (player: PreviewPlayer, time: MediaTime)?
 
     /// Keep inspector actions in step with a moving playhead without requesting preview frames.
     func observePlayback() async {
         guard let player = playheadPlayer else { return }
-        let (times, continuation) = AsyncStream<CMTime>.makeStream(bufferingPolicy: .bufferingNewest(1))
-        let token = player.addPeriodicTimeObserver(forInterval: CMTime(value: 1, timescale: 10), queue: .main) {
-            continuation.yield($0)
-        }
-        defer { player.removeTimeObserver(token) }
-        for await time in times {
-            if let mediaTime = time.mediaTime, player === playheadPlayer { observedPlayback = (player, mediaTime) }
+        await player.observePlaybackTime { time in
+            if player === playheadPlayer { observedPlayback = (player, time) }
         }
         if observedPlayback?.player === player, player !== playheadPlayer { observedPlayback = nil }
     }
 
     var currentEditedTime: MediaTime {
-        if let sample, let time = sample.player.currentTime().mediaTime, let position = sample.window.start.adding(time) {
+        if let sample, let time = sample.player.playbackTime, let position = sample.window.start.adding(time) {
             return min(position, sample.window.end)
         }
         return editedTime
@@ -215,21 +207,13 @@ final class PreviewModel {
 
     private func seekSource(to time: MediaTime) {
         sourceTime = time
-        guard let player, let target = Self.sourceSeekTarget(time, current: player.currentTime(),
-                                                              pending: pendingSourceSeek?.time) else { return }
         let id = UUID()
-        pendingSourceSeek = (id, time)
-        player.seek(to: target, toleranceBefore: .zero, toleranceAfter: .zero) { [weak self] _ in
+        let seeks = player?.seek(exactlyTo: time, pending: pendingSourceSeek?.time) { [weak self] in
             Task { @MainActor in
                 if self?.pendingSourceSeek?.id == id { self?.pendingSourceSeek = nil }
             }
         }
-    }
-
-    static func sourceSeekTarget(_ time: MediaTime, current: CMTime, pending: MediaTime?) -> CMTime? {
-        guard time != (pending ?? current.mediaTime) else { return nil }
-        return Int32(exactly: time.timescale).map { CMTime(value: time.value, timescale: $0) }
-            ?? CMTime(seconds: time.seconds, preferredTimescale: 1_000_000_000)
+        if seeks == true { pendingSourceSeek = (id, time) }
     }
 
     func pause() {
@@ -275,7 +259,7 @@ final class PreviewModel {
         }
     }
 
-    func still(for key: StillKey?) -> NSImage? {
+    func still(for key: StillKey?) -> StillImage? {
         guard let key, let cached = key.content.isEdited ? editedStill : sourceStill,
               cached.key.videoStreamIndex == key.videoStreamIndex, cached.key.toolchain == key.toolchain else { return nil }
         return cached.image
@@ -288,10 +272,11 @@ final class PreviewModel {
     }
 
     /// Debounced generation for `key`; the calling `.task(id:)` cancels it when the key changes.
-    func refreshStill(_ key: StillKey?, model: AppModel) async {
+    /// Letting go of a slider passes no `delay`: the position is final.
+    func refreshStill(_ key: StillKey?, model: AppModel, delay: Duration = .milliseconds(200)) async {
         guard let key else { return }
         if stillStatus(for: key) == .ready { return }
-        try? await Task.sleep(for: .milliseconds(200)) // Debounce: no work while scrubbing continuously.
+        try? await Task.sleep(for: delay) // Debounce: no work while scrubbing continuously.
         guard !Task.isCancelled else { return }
         // Compiled once for both the arguments and the accessory files they read.
         let edits = key.content.isEdited ? model.analysis(for: sourceID)?.compiledEdits : nil
@@ -337,21 +322,6 @@ final class PreviewModel {
         }
     }
 
-    /// A still as AVPlayer would show it: retagged with `displayColorSpace(video)`. FFmpeg's
-    /// pixels already match AVFoundation's decode; only the color space they are read in differed
-    /// (ImageIO reads a BT.709 PNG as the ICC BT.709 profile, darker than Core Media's).
-    nonisolated static func still(_ data: Data, video: VideoProperties?) -> NSImage? {
-        guard let image = cgImage(data, video: video) else { return nil }
-        return NSImage(cgImage: image, size: .zero)
-    }
-
-    nonisolated static func cgImage(_ data: Data, video: VideoProperties?) -> CGImage? {
-        guard let source = CGImageSourceCreateWithData(data as CFData, nil),
-              let image = CGImageSourceCreateImageAtIndex(source, 0, nil) else { return nil }
-        guard let video, let space = displayColorSpace(video), let retagged = image.copy(colorSpace: space) else { return image }
-        return retagged
-    }
-
     /// The stream's properties as the still's pixels carry them: an edited HDR still with Tone
     /// Map on is BT.709 SDR (D41); every other HDR still keeps its HDR tags (D42).
     private func stillVideo(_ index: Int?, edited: Bool, model: AppModel) -> VideoProperties? {
@@ -361,43 +331,6 @@ final class PreviewModel {
             video.dynamicRange = .sdr
         }
         return video
-    }
-
-    /// The color space AVPlayer shows an SDR `video` in: Core Video's, from the stream's tags.
-    /// Missing tags are guessed as Core Media does for untagged video (SD: BT.601, else BT.709).
-    /// `nil` for HDR or a tag Core Video has no name for; such stills keep ImageIO's reading.
-    /// shortcut: an untagged HD source's PNG is still converted with FFmpeg's BT.601 matrix, so
-    /// its colors can differ slightly; pass the guessed matrix to FFmpeg if that shows up.
-    nonisolated static func displayColorSpace(_ video: VideoProperties) -> CGColorSpace? {
-        guard video.dynamicRange == .sdr || video.dynamicRange == .unspecified else { return nil }
-        let standardDefinition = max(video.width, video.height) <= 720 && min(video.width, video.height) <= 576
-        let pal = standardDefinition && min(video.width, video.height) == 576
-        let primaries: CFString? = switch video.colorPrimaries ?? (standardDefinition ? (pal ? "bt470bg" : "smpte170m") : "bt709") {
-        case "bt709": kCVImageBufferColorPrimaries_ITU_R_709_2
-        case "smpte170m", "smpte240m": kCVImageBufferColorPrimaries_SMPTE_C
-        case "bt470bg": kCVImageBufferColorPrimaries_EBU_3213
-        case "bt2020": kCVImageBufferColorPrimaries_ITU_R_2020
-        case "smpte432": kCVImageBufferColorPrimaries_P3_D65
-        default: nil
-        }
-        // BT.601 and BT.2020 SDR use BT.709's curve; Core Video names only the 709 one for 601.
-        let transfer: CFString? = switch video.colorTransfer ?? "bt709" {
-        case "bt709", "smpte170m", "bt470bg": kCVImageBufferTransferFunction_ITU_R_709_2
-        case "bt2020-10", "bt2020-12": kCVImageBufferTransferFunction_ITU_R_2020
-        case "iec61966-2-1": kCVImageBufferTransferFunction_sRGB
-        default: nil
-        }
-        let matrix: CFString? = switch video.colorSpace ?? (standardDefinition ? "smpte170m" : "bt709") {
-        case "bt709": kCVImageBufferYCbCrMatrix_ITU_R_709_2
-        case "smpte170m", "bt470bg": kCVImageBufferYCbCrMatrix_ITU_R_601_4
-        case "bt2020nc": kCVImageBufferYCbCrMatrix_ITU_R_2020
-        default: nil
-        }
-        guard let primaries, let transfer, let matrix else { return nil }
-        let attachments: [CFString: CFString] = [kCVImageBufferColorPrimariesKey: primaries,
-                                                 kCVImageBufferTransferFunctionKey: transfer,
-                                                 kCVImageBufferYCbCrMatrixKey: matrix]
-        return CVImageBufferCreateColorSpaceFromAttachments(attachments as CFDictionary)?.takeRetainedValue()
     }
 
     /// Reads a preview file off the main actor (code review R06).
@@ -452,9 +385,9 @@ final class PreviewModel {
     /// drag ends (`released`) the composite stays until the new edited still is ready.
     struct LayerDrag {
         var layer: EditRecipe.Layer
-        var base: NSImage?
+        var base: StillImage?
         /// The overlay's own picture, for an image layer.
-        var image: NSImage?
+        var image: StillImage?
         var released = false
     }
 
@@ -497,8 +430,8 @@ final class PreviewModel {
             guard !Task.isCancelled, case .success(let url) = result else { return }
             let video = stillVideo(index, edited: true, model: model)
             let still = await Self.read(url).flatMap { Self.still($0, video: video) }
-            var image: NSImage?
-            if let imagePath { image = await Self.read(URL(filePath: imagePath)).flatMap(NSImage.init(data:)) }
+            var image: StillImage?
+            if let imagePath { image = await Self.read(URL(filePath: imagePath)).flatMap { StillImage(data: $0) } }
             guard !Task.isCancelled, layerDrag?.layer == layer else { return }
             layerDrag?.base = still
             layerDrag?.image = image
@@ -579,7 +512,7 @@ final class PreviewModel {
             guard !Task.isCancelled, model.workspace.draft(for: sourceID)?.revision == revision else { return }
             switch result {
             case .success(let url):
-                let player = AVPlayer(url: url)
+                let player = PreviewPlayer(url: url)
                 sample = Sample(url: url, window: window, player: player)
                 sampleState = .ready
                 player.play()
@@ -669,22 +602,6 @@ final class PreviewModel {
         if stillStatus(for: keyAfterSave) == .preparing { await refreshStill(keyAfterSave, model: model) }
     }
 
-    /// The frame as a PNG carrying the ICC profile of `displayColorSpace(video)`, so other apps
-    /// show it as the preview does. Written from the decoded image, which leaves out FFmpeg's cICP
-    /// chunk (readers prefer cICP over an ICC profile). Without that color space, a plain copy.
-    nonisolated static func writeFrame(_ url: URL, video: VideoProperties?, to destination: URL) throws {
-        guard let video, displayColorSpace(video) != nil else {
-            try FileManager.default.copyItem(at: url, to: destination)
-            return
-        }
-        guard let image = cgImage(try Data(contentsOf: url), video: video),
-              let output = CGImageDestinationCreateWithURL(destination as CFURL, "public.png" as CFString, 1, nil) else {
-            throw CocoaError(.fileWriteUnknown)
-        }
-        CGImageDestinationAddImage(output, image, nil)
-        guard CGImageDestinationFinalize(output) else { throw CocoaError(.fileWriteUnknown) }
-    }
-
     /// Copies a rendered frame into `directory` through the output area's staging and
     /// exclusive rename (section 9.1): an existing file is never replaced.
     nonisolated private static func publishFrame(_ url: URL, video: VideoProperties?, directory: String, fileName: String,
@@ -702,14 +619,4 @@ final class PreviewModel {
             throw error
         }
     }
-
-}
-
-extension CMTime {
-    /// Exact media time at the AVFoundation boundary (section 6.2), `nil` when invalid.
-    var mediaTime: MediaTime? {
-        guard isNumeric, timescale > 0 else { return nil }
-        return MediaTime(value: value, timescale: Int64(timescale))
-    }
-
 }

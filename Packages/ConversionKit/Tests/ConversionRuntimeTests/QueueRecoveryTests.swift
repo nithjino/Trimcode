@@ -1,5 +1,9 @@
 import ConversionCore
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Testing
 @testable import ConversionRuntime
@@ -111,6 +115,25 @@ struct QueueRecoveryTests {
         _ = await gone.result()
         #expect(ProcessLiveness.of(goneIdentity) == .exited)
     }
+
+    #if os(Linux)
+    @Test func linuxStartTimesAreReadPastTheProgramName() throws {
+        let fields = (3...30).map { $0 == 22 ? "123456" : "\($0)" }.joined(separator: " ")
+        let start = try #require(ProcessLiveness.start(inStat: "42 (my) (odd name) \(fields)\n"))
+        #expect(start.seconds == 1234 && start.microseconds == 560_000) // 100 ticks a second
+        #expect(ProcessLiveness.start(inStat: "42 (short) S 1 2") == nil)
+    }
+
+    /// Start times count from boot, so after a restart a matching PID and time prove nothing.
+    @Test func aChildFromBeforeARestartHasExited() async throws {
+        let child = try runner.launch(ProcessRequest(executable: URL(filePath: "/bin/sleep"), arguments: ["30"]))
+        defer { child.cancel() }
+        var identity = try #require(ProcessLiveness.identity(of: child.processID, executable: "/bin/sleep"))
+        #expect(identity.bootID != nil && ProcessLiveness.of(identity) == .running)
+        identity.bootID = "another boot"
+        #expect(ProcessLiveness.of(identity) == .exited)
+    }
+    #endif
 
     @Test func crashBeforeTheRenameCleansUpAndPublishesNothing() throws {
         var layout = try layout(stage: .publishing, jobStage: .publishing)

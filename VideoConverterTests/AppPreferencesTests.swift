@@ -1,6 +1,9 @@
 import ConversionCore
 import Foundation
 import Testing
+#if os(Linux)
+@testable import Trimcode
+#endif
 
 /// Settings › General › Most inputs per timeline (decision D22): 64 by default, clamped to the
 /// accepted range, and remembered.

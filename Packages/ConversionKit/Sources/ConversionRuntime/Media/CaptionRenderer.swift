@@ -1,15 +1,18 @@
 import ConversionCore
+import Foundation
+#if canImport(CoreText)
 import CoreGraphics
 import CoreText
-import Foundation
 import ImageIO
 import UniformTypeIdentifiers
+#endif
 
 /// Draws a caption with Core Text into a transparent PNG at the output size (specification
 /// section 6.4). The text is never part of FFmpeg syntax: quotes, colons, brackets, percent signs,
 /// and newlines are just characters here. The system UI font cascades to other scripts, so
 /// non-Latin text renders with the system's fallback fonts. Preview and export use the same PNG.
 public enum CaptionRenderer {
+    #if canImport(CoreText) // Linux: `CaptionRenderer+Linux.swift`.
     public static func png(_ caption: Caption, width: Int, height: Int) -> Data? {
         guard width > 0, height > 0, let space = CGColorSpace(name: CGColorSpace.sRGB),
               let context = CGContext(data: nil, width: width, height: height, bitsPerComponent: 8, bytesPerRow: 0, space: space,
@@ -61,6 +64,7 @@ public enum CaptionRenderer {
         CGImageDestinationAddImage(destination, image, nil)
         return CGImageDestinationFinalize(destination) ? data as Data : nil
     }
+    #endif
 
     /// Bump when drawing changes, so earlier rendered files are never reused for new output.
     static let renderingVersion = 1

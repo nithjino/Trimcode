@@ -1,7 +1,11 @@
 import ConversionCore
-import CoreGraphics
 import Foundation
+#if canImport(CoreGraphics)
+import CoreGraphics
 import ImageIO
+#else
+import CLinux
+#endif
 import Testing
 @testable import ConversionRuntime
 
@@ -196,6 +200,24 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
     }
 
     static func rgba(_ png: String) throws -> (Int, Int, [UInt8]) {
+        #if os(Linux)
+        let surface = cairo_image_surface_create_from_png(png)
+        defer { cairo_surface_destroy(surface) }
+        let converted = cairo_image_surface_create(CAIRO_FORMAT_ARGB32, cairo_image_surface_get_width(surface), cairo_image_surface_get_height(surface))
+        defer { cairo_surface_destroy(converted) }
+        let context = cairo_create(converted)
+        defer { cairo_destroy(context) }
+        cairo_set_source_surface(context, surface, 0, 0)
+        cairo_paint(context)
+        cairo_surface_flush(converted)
+        guard cairo_surface_status(surface) == CAIRO_STATUS_SUCCESS, let data = cairo_image_surface_get_data(converted) else {
+            throw PlanningFixtures.Failure("unreadable PNG")
+        }
+        let (width, height) = (Int(cairo_image_surface_get_width(converted)), Int(cairo_image_surface_get_height(converted)))
+        var bytes = Array(UnsafeBufferPointer(start: data, count: width * height * 4)) // Premultiplied BGRA.
+        for offset in stride(from: 0, to: bytes.count, by: 4) { bytes.swapAt(offset, offset + 2) }
+        return (width, height, bytes)
+        #else
         guard let source = CGImageSourceCreateWithURL(URL(filePath: png) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
               let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
                                       space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
@@ -204,17 +226,12 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
         context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
         let bytes = Array(UnsafeBufferPointer(start: context.data!.assumingMemoryBound(to: UInt8.self), count: image.width * image.height * 4))
         return (image.width, image.height, bytes)
+        #endif
     }
 
     static func pixel(_ png: String, x: Int, y: Int) throws -> (r: Int, g: Int, b: Int) {
-        guard let source = CGImageSourceCreateWithURL(URL(filePath: png) as CFURL, nil), let image = CGImageSourceCreateImageAtIndex(source, 0, nil),
-              let context = CGContext(data: nil, width: image.width, height: image.height, bitsPerComponent: 8, bytesPerRow: image.width * 4,
-                                      space: CGColorSpace(name: CGColorSpace.sRGB)!, bitmapInfo: CGImageAlphaInfo.premultipliedLast.rawValue) else {
-            throw PlanningFixtures.Failure("unreadable PNG")
-        }
-        context.draw(image, in: CGRect(x: 0, y: 0, width: image.width, height: image.height))
-        let bytes = context.data!.assumingMemoryBound(to: UInt8.self)
-        let offset = (y * image.width + x) * 4 // Bitmap rows run top to bottom here.
+        let (width, _, bytes) = try rgba(png)
+        let offset = (y * width + x) * 4 // Bitmap rows run top to bottom here.
         return (Int(bytes[offset]), Int(bytes[offset + 1]), Int(bytes[offset + 2]))
     }
 
@@ -336,7 +353,7 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
         guard await hasLibass else { return } // Recorded as BLOCKED when the FFmpeg lacks libass.
         let scratch = try Scratch()
         let font = scratch.path(Self.hostile + " font.ttf")
-        try FileManager.default.copyItem(atPath: "/System/Library/Fonts/Supplemental/Georgia.ttf", toPath: font)
+        try FileManager.default.copyItem(atPath: isLinux ? "/usr/share/fonts/liberation-serif-fonts/LiberationSerif-Regular.ttf" : "/System/Library/Fonts/Supplemental/Georgia.ttf", toPath: font)
         let ass = scratch.path("styled.ass")
         try """
             [Script Info]
@@ -346,7 +363,7 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
 
             [V4+ Styles]
             Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
-            Style: Default,Georgia,36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
+            Style: Default,\(isLinux ? "Liberation Serif" : "Georgia"),36,&H00FFFFFF,&H000000FF,&H00000000,&H00000000,0,0,0,0,100,100,0,0,1,2,0,2,10,10,10,1
 
             [Events]
             Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
@@ -360,7 +377,7 @@ struct SubtitlesIntegrationTests: IntegrationSuite {
         let source = try await inspect(mkv)
         let subtitle = try #require(source.streams.first { $0.kind == .subtitle })
         let attachment = try #require(source.streams.first { $0.kind == .attachment })
-        let userFonts = FileManager.default.homeDirectoryForCurrentUser.appending(path: "Library/Fonts").path(percentEncoded: false)
+        let userFonts = FileManager.default.homeDirectoryForCurrentUser.appending(path: isLinux ? ".local/share/fonts" : "Library/Fonts").path(percentEncoded: false)
         let before = (try? FileManager.default.contentsOfDirectory(atPath: userFonts)) ?? []
 
         let (plan, path) = try await export(source, in: scratch, name: "fonts") {

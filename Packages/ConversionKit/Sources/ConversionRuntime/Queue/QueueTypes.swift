@@ -24,6 +24,14 @@ public struct QueueJob: Sendable, Hashable, Codable, Identifiable {
     public let settings: ConversionDraft.Settings
     /// Finds the source after it was moved (file bookmark; unsandboxed, so not security-scoped).
     public var sourceBookmark: Data?
+    /// `nil` on Linux, where Foundation has no bookmarks.
+    public static func bookmark(_ url: URL) -> Data? {
+        #if os(Linux)
+        nil
+        #else
+        try? url.bookmarkData()
+        #endif
+    }
     public internal(set) var state: State
     /// Every attempt this job has started, oldest first. Retries add a new one.
     public internal(set) var attempts: [String]

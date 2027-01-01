@@ -1,6 +1,10 @@
 import ConversionCore
 import ConversionRuntime
+#if canImport(Darwin)
 import Darwin
+#else
+import Glibc
+#endif
 import Foundation
 import Observation
 
@@ -75,17 +79,18 @@ final class AppModel {
         } else {
             nil
         }
-        toolchain = ToolchainService(runner: runner, discovery: discovery, store: ToolConfigurationStore(),
+        toolchain = ToolchainService(runner: runner, discovery: discovery, store: ToolConfigurationStore(suiteName: AppIdentity.defaultsSuite),
                                      configurationOverride: override)
         workspace = WorkspaceStore(runner: runner, toolchain: toolchain)
         workspace.logger = logger
         hardwareCheck = HardwareEncoderCheck(runner: runner)
         let cache = options.previewCacheDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) }
-            ?? PreviewService.defaultDirectory(bundleIdentifier: Bundle.main.bundleIdentifier ?? "VideoConverter")
+            ?? PreviewService.defaultDirectory(bundleIdentifier: AppIdentity.identifier)
         previews = PreviewService(runner: runner, directory: cache)
 
         supportDirectory = options.supportDirectory.map { URL(filePath: $0, directoryHint: .isDirectory) }
-            ?? URL.applicationSupportDirectory.appending(path: Bundle.main.bundleIdentifier ?? "VideoConverter", directoryHint: .isDirectory)
+            ?? FileManager.default.urls(for: .applicationSupportDirectory, in: .userDomainMask)[0]
+                .appending(path: AppIdentity.identifier, directoryHint: .isDirectory)
         speechModels = SpeechModelStore(directory: supportDirectory.appending(path: "Speech Model", directoryHint: .isDirectory))
         preferences = AppPreferences(persistent: options.supportDirectory == nil)
         presetStore = PresetStore(directory: supportDirectory)
@@ -417,7 +422,7 @@ final class AppModel {
             guard let asset = source.asset, let draft = workspace.draft(for: source.id),
                   case .planned(let plan) = Planner.plan(draft, in: context(for: asset), planID: UUID().uuidString) else { return nil }
             workspace.markConverted(source.id)
-            return QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: try? source.url.bookmarkData())
+            return QueueJob(plan: plan, asset: asset, settings: draft.settings, sourceBookmark: QueueJob.bookmark(source.url))
         }
         let startsNow = startsImmediately
         jobs.enqueue(added)
@@ -506,7 +511,7 @@ final class AppModel {
 
     // MARK: Subtitles and overlays (M9)
 
-    /// Fonts an external ASS file asks for that this Mac lacks, per file identity (a changed or
+    /// Fonts an external ASS file asks for that are not installed, per file identity (a changed or
     /// replaced file is inspected again). Filled off the main actor; views only read it.
     private(set) var missingSubtitleFonts: [SourceIdentity: [String]] = [:]
 
@@ -516,6 +521,63 @@ final class AppModel {
         guard let missing = await SubtitleFonts.missing(inASSFile: source), !Task.isCancelled else { return }
         if missingSubtitleFonts.count >= 32 { missingSubtitleFonts.removeAll() } // Bounded.
         missingSubtitleFonts[source] = missing
+    }
+
+    // MARK: Inspector text
+
+    /// "H.264 (Apple hardware)" plus why it can't be chosen right now, if so.
+    func videoEncoderLabel(_ encoder: EncoderID) -> (text: String, enabled: Bool) {
+        guard let profile = ProfileRegistry.videoEncoders[encoder] else { return (encoder.rawValue, false) }
+        if !(capabilities?.listsEncoder(encoder.rawValue) ?? true) { return ("\(profile.displayName) (not in this FFmpeg)", false) }
+        guard profile.isHardware else { return (profile.displayName, true) }
+        switch hardware[encoder] ?? .unchecked {
+        case .usable: return (profile.displayName, true)
+        case .unchecked: return ("\(profile.displayName) (checking…)", false)
+        case .unusable: return ("\(profile.displayName) (unavailable on this \(PlatformText.computer))", false)
+        }
+    }
+
+    /// The Output Size row's value (D37).
+    func estimateText(_ key: SizeEstimate.Key?, sourceID: String) -> String {
+        guard preferences.estimatesOutputSize else { return "Enable in Settings" }
+        guard let key else { return "—" }
+        switch sizeEstimate(key, sourceID: sourceID) {
+        case .some(.some(let bytes)): return "About " + Format.bytes(bytes)
+        case .some(.none): return "Unknown"
+        case .none: return jobs.hasActiveJob ? "Estimated after conversions finish" : "Estimating…"
+        }
+    }
+
+    // MARK: Quitting
+
+    struct QuitQuestion {
+        var title: String
+        var message: String
+        var keep: String
+        var quit: String
+        /// Keeping returns to the workspace, where the unconverted edits are.
+        var opensWorkspaceWhenKept: Bool
+    }
+
+    /// What to ask before quitting, or `nil` when nothing would be lost.
+    var quitQuestion: QuitQuestion? {
+        // Verification launches quit without the question about edits.
+        let edited = options.supportDirectory == nil ? workspace.unconvertedCount : 0
+        let editsNote = "\(edited == 1 ? "One video has" : "\(edited) videos have") edits you haven't converted. Quitting discards them."
+        if let active = jobs.active {
+            let others = jobs.running.count - 1
+            return QuitQuestion(
+                title: others > 0 ? "“\(active.plan.outputFileName)” and \(others) more \(others == 1 ? "conversion are" : "conversions are") still running."
+                                  : "“\(active.plan.outputFileName)” is still converting.",
+                message: "If you quit now, conversions in progress stop and their unfinished files are removed. Your original videos are not affected."
+                    + (jobs.queued.isEmpty ? "" : " Waiting conversions are kept for next time.")
+                    + (edited == 0 ? "" : " " + editsNote),
+                keep: "Keep Converting", quit: others > 0 ? "Cancel Conversions and Quit" : "Cancel Conversion and Quit",
+                opensWorkspaceWhenKept: false)
+        }
+        guard edited > 0 else { return nil }
+        return QuitQuestion(title: "Quit without converting your edits?", message: editsNote, keep: "Keep Editing", quit: "Quit",
+                            opensWorkspaceWhenKept: true)
     }
 
     // MARK: Advanced encoding (M7)
