@@ -50,10 +50,23 @@ struct ProcessRunnerTests {
         #expect(text(result.standardOutput).hasSuffix(scratch.root.lastPathComponent + "\n"))
     }
 
+    /// A busy Mac lowers a process's priority for a moment, so the highest of several readings counts.
+    static let priorityReadings = "for i in 1 2 3 4 5 6 7 8; do ps -o pri= -p $$; sleep 0.1; done"
+    static func highest(_ readings: String) -> Int? { readings.split(whereSeparator: \.isWhitespace).compactMap { Int($0) }.max() }
+
     #if os(Linux)
-    static var runsAtNormalPriority: Bool { getpriority(__priority_which_t(PRIO_PROCESS.rawValue), 0) < 10 }
+    static func runsAtNormalPriority() throws -> Bool { getpriority(__priority_which_t(PRIO_PROCESS.rawValue), 0) < 10 }
     #else
-    static var runsAtNormalPriority: Bool { getpriority(PRIO_DARWIN_PROCESS, 0) == 0 }
+    /// Foundation starts this child, so a mistake in `Spawner` fails the test instead of skipping it.
+    static func runsAtNormalPriority() throws -> Bool {
+        let process = Process(), output = Pipe()
+        process.executableURL = URL(filePath: "/bin/sh")
+        process.arguments = ["-c", priorityReadings]
+        process.standardOutput = output
+        try process.run()
+        let text = String(decoding: output.fileHandleForReading.readDataToEndOfFile(), as: UTF8.self)
+        return highest(text) ?? 0 > 20 // 20 is utility, the level `lowPriority` asks for.
+    }
     #endif
 
     /// A descriptor opened elsewhere without close-on-exec must not reach the child.
@@ -66,15 +79,14 @@ struct ProcessRunnerTests {
         #expect(open.isSuperset(of: ["0", "1", "2"]) && !open.contains("\(descriptor)"), "\(open)")
     }
 
-    // Under `taskpolicy -b` every child already runs at the lowest priority, so there is nothing to compare.
-    @Test(.enabled(if: runsAtNormalPriority, "The test run itself is at background priority"))
+    // Under `taskpolicy`, and on GitHub's Macs, every child already runs at low priority, so there is nothing to compare.
+    @Test(.enabled(if: try runsAtNormalPriority(), "The test run itself is at low priority"))
     func lowPriorityChildRunsBelowNormalPriority() async throws {
         func priority(low: Bool) async throws -> Int? {
-            // A busy Mac lowers a process's priority for a moment, so the highest of several readings counts.
             let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"),
-                                                             arguments: ["-c", "for i in 1 2 3 4 5 6 7 8; do ps -o pri= -p $$; sleep 0.1; done"],
+                                                             arguments: ["-c", Self.priorityReadings],
                                                              lowPriority: low))
-            return text(result.standardOutput).split(whereSeparator: \.isWhitespace).compactMap { Int($0) }.max()
+            return Self.highest(text(result.standardOutput))
         }
         let normal = try #require(try await priority(low: false))
         let low = try #require(try await priority(low: true))

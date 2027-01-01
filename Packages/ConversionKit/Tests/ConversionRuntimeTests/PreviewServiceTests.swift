@@ -17,13 +17,14 @@ struct PreviewServiceTests {
     /// A fake FFmpeg: `$1` is a tag logged at start and end; `slow` sleeps, `fail` exits 1;
     /// the last argument is `file:<output>`, which receives `$2` bytes. Cancellation sends SIGINT
     /// first (FFmpeg's graceful stop), so the trap covers INT as well as TERM.
+    /// The trap comes before the start line, because the tests cancel as soon as they see that line.
     func fakeFFmpeg(_ scratch: Scratch) throws -> String {
         try scratch.script("ffmpeg", """
             log='\(scratch.path("log"))'
             for last; do :; done
             out="${last#file:}"
-            echo "start $1" >> "$log"
             trap 'echo "end $1" >> "$log"; exit 130' INT TERM
+            echo "start $1" >> "$log"
             if [ "$1" = slow ]; then sleep 5 & wait $!; fi
             if [ "$1" = fail ]; then echo "first line" >&2; echo "the real reason" >&2; exit 1; fi
             head -c "$2" /dev/zero > "$out"
@@ -196,8 +197,8 @@ struct PreviewServiceTests {
         // Subtitle extraction (`-hide_banner …`) is slow; it must be inside the one active generation.
         let extracting = try scratch.script("extracting-ffmpeg", """
             log='\(scratch.path("log"))'
-            echo "start extract" >> "$log"
             trap 'echo "end extract" >> "$log"; exit 130' INT TERM
+            echo "start extract" >> "$log"
             sleep 5 & wait $!
             echo "end extract" >> "$log"
             """)
