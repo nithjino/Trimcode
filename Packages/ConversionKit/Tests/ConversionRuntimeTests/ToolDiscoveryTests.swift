@@ -48,7 +48,8 @@ struct ToolDiscoveryTests {
         let impostor = try scratch.script("impostor", "echo 'usage: something else'")
         let failing = try scratch.script("failing", "echo 'boom' >&2\nexit 3")
         let plain = try scratch.script("plain", "echo hi", executable: false)
-        let dyld = try scratch.script("dyld", "echo 'dyld[1]: Library not loaded: @rpath/libavdevice.62.dylib' >&2\nkill -ABRT $$")
+        // Killed, not aborted: macOS shows a "quit unexpectedly" dialog for an abort, over whatever is on the screen.
+        let dyld = try scratch.script("dyld", "echo 'dyld[1]: Library not loaded: @rpath/libavdevice.62.dylib' >&2\nkill -KILL $$")
         let loader = try scratch.script("loader", "echo 'ffmpeg: error while loading shared libraries: libavdevice.so.62: cannot open shared object file' >&2\nexit 127")
         let killed = try scratch.script("killed", "kill -KILL $$")
         let hang = try scratch.script("hang", "sleep 30")
