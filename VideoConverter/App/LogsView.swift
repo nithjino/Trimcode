@@ -74,7 +74,7 @@ struct LogsView: View {
                 } description: {
                     Text(log.entries.isEmpty
                          ? "Commands, conversions, and imports appear here as they happen. To gather the log of one action, choose Clear, repeat the action, then choose Save Log."
-                         : "Change the filter to see more entries.")
+                         : Wording.changeLogFilter)
                 }
             }
         }
@@ -120,14 +120,14 @@ struct LogsView: View {
             } label: {
                 Label("Clear", systemImage: "trash")
             }
-            .help("Remove every entry. Clear before repeating an action to gather only its log.")
+            .help(Wording.clearLog)
             .disabled(log.entries.isEmpty)
             Button {
                 save(Array(entries.reversed()))
             } label: {
                 Label("Save Log…", systemImage: "square.and.arrow.down")
             }
-            .help("Save the entries shown as a text file")
+            .help(Wording.saveLog)
             .keyboardShortcut("s")
             .disabled(entries.isEmpty)
         }

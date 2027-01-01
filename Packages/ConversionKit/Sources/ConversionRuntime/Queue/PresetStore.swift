@@ -17,7 +17,14 @@ public struct PresetStore: Sendable {
     }
 
     public func load() -> (presets: [Preset], note: RecoveryNote?) {
-        guard let data = try? Data(contentsOf: file) else { return ([], nil) }
+        let data: Data
+        do {
+            data = try Data(contentsOf: file)
+        } catch CocoaError.fileReadNoSuchFile {
+            return ([], nil)
+        } catch {
+            data = Data() // Not readable now: moved aside below like a damaged file.
+        }
         guard let stored = try? VersionedJSON.decode(Stored.self, from: data, current: Self.currentSchemaVersion).get() else {
             let target = file.deletingLastPathComponent().appending(path: "Presets-unreadable-\(UUID().uuidString.prefix(8)).json")
             let moved = (try? FileManager.default.moveItem(at: file, to: target)) != nil

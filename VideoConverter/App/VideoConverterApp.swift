@@ -17,7 +17,13 @@ struct VideoConverterApp: App {
                     guard model.toolState.snapshot == nil else { return } // The window was reopened: launch work is done.
                     await model.checkTools()
                     model.workspace.add(model.options.importPaths.map { URL(filePath: $0) })
-                    await EvidenceWriter.writeRequestedEvidence(model: model)
+                    if let size = model.options.windowSize {
+                        try? await Task.sleep(for: .milliseconds(300))
+                        if let window = NSApp.windows.first(where: { $0.isVisible && $0.canBecomeMain }) {
+                            window.setContentSize(size)
+                            window.center()
+                        }
+                    }
                 }
         }
         .defaultSize(width: 1320, height: 780)

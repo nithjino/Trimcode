@@ -60,7 +60,7 @@ struct LogsWindow {
         empty.following { empty in
             empty.visible = visible().isEmpty
             empty.title = log.entries.isEmpty ? "No Log Entries" : "No Matching Entries"
-            empty.description = log.entries.isEmpty ? "Commands, conversions, and imports appear here as they happen." : "Change the filter to see more entries."
+            empty.description = log.entries.isEmpty ? "Commands, conversions, and imports appear here as they happen." : Wording.changeLogFilter
         }
         let content = Overlay()
         content.child = scroll
@@ -78,9 +78,9 @@ struct LogsWindow {
         search.setAccessibleLabel("Filter")
         search.onSearchChanged { [weak search] in filter.value.search = search?.text ?? "" }
         let clear = Button(label: "Clear") { log.clear() }.enabled(when: { !log.entries.isEmpty })
-        clear.tooltipText = "Remove every entry. Clear before repeating an action to gather only its log."
+        clear.tooltipText = Wording.clearLog
         let save = Button(label: "Save…").enabled(when: { !visible().isEmpty })
-        save.tooltipText = "Save the entries shown as a text file"
+        save.tooltipText = Wording.saveLog
         save.onClicked { [weak save] in Task { await Self.save(Self.text(visible()) + "\n", parent: save) } }
         let bar = Box(orientation: GTK_ORIENTATION_HORIZONTAL, spacing: 8).margins(8)
         for child in [search, kinds, errors, clear, save] as [Widget] { bar.append(child) }

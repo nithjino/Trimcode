@@ -89,16 +89,16 @@ struct AccessorySections: View, EditRecipeSection {
                 .pickerStyle(.segmented)
                 .accessibilityIdentifier("subtitleModePicker")
                 Text(edits.subtitles?.mode == .burnIn
-                     ? "Drawn into the picture at the source's times, so they follow trims, segments, and speed."
-                     : "A track viewers can turn on or off. Needs the video's timing unchanged.")
+                     ? Wording.burnedIn
+                     : Wording.subtitleTrack)
                     .secondaryNote(wraps: true)
             }
             if !bitmap.isEmpty {
-                Text("\(bitmap.count == 1 ? "One picture-based subtitle track" : "\(bitmap.count) picture-based subtitle tracks") can't be converted or burned in by this version.")
+                Text(Wording.bitmapSubtitles(bitmap.count))
                     .secondaryNote(wraps: true)
             }
             if let missing = missingFonts, !missing.isEmpty {
-                Label("These fonts aren't installed and will be replaced: \(missing.joined(separator: ", ")).", systemImage: "textformat")
+                Label(Wording.replacedFonts(missing), systemImage: "textformat")
                     .font(.caption).fixedSize(horizontal: false, vertical: true)
                     .accessibilityIdentifier("fontSubstitutionNote")
             }
@@ -122,15 +122,15 @@ struct AccessorySections: View, EditRecipeSection {
                     Text(Format.language($0.code)).tag($0)
                 }
             }
-            .help("Choosing the language is more reliable than detecting it, above all for short sentences.")
+            .help(Wording.spokenLanguage)
             .accessibilityIdentifier("speechLanguagePicker")
             HelperControls(model: model, sourceID: sourceID, kind: .speech, identifier: "createSubtitlesButton",
                            title: "Create Subtitles from Speech", blocked: model.transcribeBlockedReason(sourceID)) {
                 model.transcribe(sourceID, language: speechLanguage)
             }
-            Text("Runs offline on this Mac. Saves a new .srt file in the destination folder.").secondaryNote(wraps: true)
+            Text(Wording.speechOffline).secondaryNote(wraps: true)
         } else {
-            Text("Subtitles can also be created from speech, offline on this Mac. Turn it on in Settings › Subtitles.").secondaryNote(wraps: true)
+            Text(Wording.speechIsOff).secondaryNote(wraps: true)
             SettingsLink { Text("Open Settings…") }
         }
     }
@@ -219,7 +219,7 @@ struct AccessorySections: View, EditRecipeSection {
                 preview?.selectedLayer = .blur(edits.blurs.count)
             }
             .disabled(compiled == nil)
-            .help("Blur a rectangle, such as a license plate or a face")
+            .help(Wording.blur)
             .accessibilityIdentifier("addBlurButton")
             ForEach(allIssues.under(EditIssueFields.blurs)) { IssueRow(issue: $0) }
             if !edits.blurs.isEmpty { layerFooter }
@@ -229,7 +229,7 @@ struct AccessorySections: View, EditRecipeSection {
     @ViewBuilder
     private var layerFooter: some View {
         if let compiled {
-            Text("Pixels from the top-left of the \(compiled.width) × \(compiled.height) output. In the Edited view, drag a box to move it or a corner to resize it.")
+            Text(Wording.layerPixels(compiled))
                 .secondaryNote(wraps: true)
         }
     }
@@ -530,7 +530,7 @@ struct LayerPositionFields: View {
             .accessibilityLabel("\(label) position keys")
         }
         if keys.count >= LayerKey.limit {
-            Text("Up to \(LayerKey.limit) position keys. Remove a key before adding another.").secondaryNote(wraps: true)
+            Text(Wording.keyLimit).secondaryNote(wraps: true)
         }
     }
 

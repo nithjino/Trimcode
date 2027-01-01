@@ -22,8 +22,17 @@ public enum OutputAreaError: Error, Sendable, Hashable {
 
 extension OutputAreaError: LocalizedError {
     public var errorDescription: String? {
-        guard case .unsupportedVolume = self else { return nil }
-        return "Trimcode can't save safely to this disk. \(PlatformText.unsafeVolumes) can't guarantee that an existing file is never replaced."
+        switch self {
+        case .directoryMissing: "The destination folder no longer exists."
+        case .directoryNotWritable: "Trimcode can't save files in the destination folder."
+        case .unsupportedVolume:
+            "Trimcode can't save safely to this disk. \(PlatformText.unsafeVolumes) can't guarantee that an existing file is never replaced."
+        case .insufficientSpace(let available):
+            "There is not enough free space at the destination (\(ByteCountFormatter.string(fromByteCount: available, countStyle: .file)) available)."
+        case .stagingFailed: "Trimcode couldn't prepare the destination folder."
+        case .publicationFailed: "The file could not be moved to its final name."
+        case .noFreeName: "Every name tried for the file is already taken in the destination folder."
+        }
     }
 }
 
@@ -154,6 +163,21 @@ public final class OutputArea: Sendable {
         public var renamedForCollision: Bool
     }
 
+    /// Waits until a file's contents, or a folder's names, are on the disk, so a power cut right after
+    /// "finished" can't leave an empty file. Returns the error code when the disk couldn't store them;
+    /// a file system that can't flush is no reason to refuse.
+    private static func flush(_ path: String) -> Int32? {
+        let descriptor = open(path, O_RDONLY | O_CLOEXEC)
+        guard descriptor >= 0 else { return nil } // A missing file fails at the rename.
+        defer { close(descriptor) }
+        #if !os(Linux)
+        if fcntl(descriptor, F_FULLFSYNC) == 0 { return nil } // `fsync` alone stops at the drive's cache there.
+        #endif
+        guard fsync(descriptor) != 0 else { return nil }
+        let code = errno
+        return [EIO, ENOSPC, EDQUOT].contains(code) ? code : nil
+    }
+
     /// Moves the staged file to its reserved name without ever replacing an existing file.
     /// If another process created that name meanwhile, the next free name is used; the
     /// other file is never touched (specification section 9.1, step 6).
@@ -163,8 +187,10 @@ public final class OutputArea: Sendable {
         var renamed = false
         // The caller releases only `reservation`; a collision name this call took is released here.
         defer { if current != reservation { release(current) } }
+        if let code = Self.flush(stagedPath) { throw .publicationFailed(code: code) }
         for _ in 0..<Self.maximumCandidates {
             if Self.renameExclusively(stagedPath, to: current.path) == 0 {
+                _ = Self.flush(current.directory) // The new name too. The file itself is already safe.
                 let publication = Publication(path: current.path, reservation: current, renamedForCollision: renamed)
                 current = reservation // Published: the caller releases the name it now holds.
                 return publication
@@ -249,6 +275,7 @@ public final class OutputArea: Sendable {
             _ = try validatedDirectory(directory)
             return nil
         } catch {
+            guard case .unsupportedVolume = error else { return nil }
             return error.errorDescription
         }
     }

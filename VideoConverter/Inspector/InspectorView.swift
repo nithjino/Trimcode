@@ -126,8 +126,8 @@ struct InspectorView: View {
                     .accessibilityHidden(current == nil)
             }
             if current == nil {
-                Text(base.map { "Changed from \($0.name). Save as a preset to reuse these settings." }
-                     ?? "Custom settings. Save as a preset to reuse them.")
+                Text(base.map { Wording.changed(from: $0) }
+                     ?? Wording.customSettings)
             }
         }
         .secondaryNote(wraps: true)
@@ -253,7 +253,7 @@ struct InspectorView: View {
                 }
                 .accessibilityIdentifier("videoCodecPicker")
                 if settings.video.encoder == .copy {
-                    Text("The video is kept exactly as it is: faster and lossless, but trimming, cropping, resizing, rotating, and frame rate changes aren't available.")
+                    Text(Wording.copiedVideo)
                         .secondaryNote(wraps: true)
                 }
                 if let profile {
@@ -261,7 +261,7 @@ struct InspectorView: View {
                     // Only codecs with a fine quality scale (D55).
                     if QualitySearch(encoder: profile.encoder) != nil {
                         HelperControls(model: model, sourceID: sourceID, kind: .quality, identifier: "findQualityButton",
-                                       title: "Find Smallest Size That Looks the Same",
+                                       title: Wording.findQuality,
                                        blocked: model.qualitySearchBlockedReason(plan)) {
                             if let plan { model.findQuality(sourceID, plan: plan) }
                         }
@@ -271,7 +271,7 @@ struct InspectorView: View {
                         Picker("Speed", selection: binding(\.video.speed, in: settings, undoName: "Speed")) {
                             ForEach(profile.speeds, id: \.value) { Text($0.label).tag($0.value) }
                         }
-                        .help("Slower encoding usually gives a smaller file at the same quality.")
+                        .help(Wording.speed)
                     }
                 }
                 if let video = settings.selectedVideo(in: asset)?.video {
@@ -535,13 +535,13 @@ struct SavePresetSheet: View {
     var body: some View {
         VStack(alignment: .leading, spacing: 12) {
             Text("Save as Preset").font(.headline)
-            Text("Saves this video's format, codecs, and quality. Tracks, edits, and the destination are not part of a preset.")
+            Text(Wording.presetContents)
                 .font(.callout).foregroundStyle(.secondary).fixedSize(horizontal: false, vertical: true)
             TextField("Preset name", text: $name)
                 .accessibilityIdentifier("presetNameField")
                 .onSubmit(commit)
             if existing.contains(where: { $0.compare(trimmed, options: .caseInsensitive) == .orderedSame }) {
-                Text("A preset with this name exists and will be replaced.").secondaryNote()
+                Text(Wording.presetReplaced).secondaryNote()
             }
             HStack {
                 Spacer()
@@ -597,7 +597,7 @@ private struct HDRRows: View {
                     Button("Use \(name) to Keep HDR") { changeEncoder(encoder) }
                         .accessibilityIdentifier("keepHDRCodecButton")
                 } else {
-                    Text("This format can't store HDR. Choose MP4, MOV, MKV, or WebM, or Convert to SDR.").secondaryNote(wraps: true)
+                    Text(Wording.formatLosesHDR).secondaryNote(wraps: true)
                 }
             } else if let outcome = HDRPolicy.outcome(video, settings: settings) {
                 Text(outcome).secondaryNote(wraps: true)

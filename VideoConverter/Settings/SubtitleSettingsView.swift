@@ -36,7 +36,7 @@ struct SubtitleSettingsView: View {
                 } header: {
                     Text("Speech Model")
                 } footer: {
-                    Text("OpenAI's Whisper large-v3-turbo and Silero voice detection (both MIT licensed), downloaded from \(SpeechModelFile.host). The download is the only time this feature uses the internet.")
+                    Text(Wording.speechModel)
                 }
             }
         }

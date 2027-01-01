@@ -288,7 +288,7 @@ public actor ConversionQueue {
             commit()
             return .adopted(output)
         } catch {
-            return .rejected("The file could not be saved to the destination: \(error). Check the folder and try again.")
+            return .rejected("The file was not saved. \(error.localizedDescription) Check the folder and try again.")
         }
     }
 

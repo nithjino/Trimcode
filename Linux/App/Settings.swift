@@ -52,7 +52,7 @@ struct SettingsDialog {
             })]
         }
         return page("General", "emblem-system-symbolic", [
-            PreferencesGroup("New Conversions", description: "Applies to videos you add from now on. Videos already in the list keep their settings.", [
+            PreferencesGroup("New Conversions", description: Wording.newConversions, [
                 Row.choice("Default Preset", options: {
                     (Inspector.builtInPresets.filter { model.unavailableReason($0) == nil || $0.id == preferences.defaultPresetID } + model.customPresets)
                         .map { Option($0.id, model.menuTitle($0)) }
@@ -93,11 +93,10 @@ struct SettingsDialog {
         struct Key: Equatable {
             var isChecked: Bool
             var fingerprint: ToolchainFingerprint?
-            var probed: Bool?
         }
         let model = model
         let found = Box(spacing: 18).rebuilding({
-            Key(isChecked: model.toolState.snapshot != nil, fingerprint: model.toolState.snapshot?.fingerprint, probed: model.feasibility?.probe?.succeeded)
+            Key(isChecked: model.toolState.snapshot != nil, fingerprint: model.toolState.snapshot?.fingerprint)
         }) { _ in
             guard let snapshot = model.toolState.snapshot else { return [Row.caption("Checking for FFmpeg and FFprobe…")] }
             return ToolKind.allCases.map { tool($0, snapshot.discovery.status(for: $0)) } + [installation(snapshot)] + capabilities(snapshot)
@@ -105,7 +104,7 @@ struct SettingsDialog {
         let locate = Button.text("Locate…") {}
         locate.onClicked { [weak locate] in ToolSetup.locate(model, parent: locate) }
         return page("Tools", "applications-utilities-symbolic", [
-            PreferencesGroup("", description: "Trimcode uses FFmpeg and FFprobe that you install and maintain. It never downloads, installs, or modifies them.", [
+            PreferencesGroup("", description: Wording.tools, [
                 Row.buttons([locate, Button.text("Check Again") { Task { await model.checkTools() } },
                              Button.text("Use Automatic Discovery") { Task { await model.select(nil) } }.enabled(when: { model.explicitSelection != nil })]),
             ]),
@@ -138,10 +137,9 @@ struct SettingsDialog {
         case .incomplete: "Incomplete"
         }
         var rows: [Widget] = [Row.value("Source", snapshot.discovery.usedExplicitSelection ? "Chosen by you" : "Found automatically"), Row.value("Pairing", pairing)]
-        if let probe = model.feasibility?.probe { rows.append(Row.value("Test Inspection", probe.succeeded ? "Succeeded" : "Failed")) }
         switch model.configurationIssue {
-        case .unreadable?: rows.append(Row.note("Your saved tool choice could not be read, so tools were found automatically."))
-        case .unsupportedSchema?: rows.append(Row.note("Your saved tool choice came from a newer version of Trimcode, so tools were found automatically."))
+        case .unreadable?: rows.append(Row.note(Wording.toolChoiceUnreadable))
+        case .unsupportedSchema?: rows.append(Row.note(Wording.toolChoiceNewer))
         case nil: break
         }
         return PreferencesGroup("Installation", rows)
@@ -155,7 +153,7 @@ struct SettingsDialog {
                 for name in names { row.addRow(Row.value(name, listed(name) ? "Listed" : "Not in this build")) }
                 return row
             }
-            return [PreferencesGroup("Capabilities", description: "Listed means this FFmpeg build includes the component. Each preset still checks that its conversion works before it is offered.", [
+            return [PreferencesGroup("Capabilities", description: Wording.capabilities, [
                 Row.value("Listed Components", "\(set.encoders.count) encoders · \(set.muxers.count) formats · \(set.filters.count) filters"),
                 list("Encoders Used by Trimcode", CuratedCapabilities.encoders, set.listsEncoder), list("Filters Used for Editing", CuratedCapabilities.filters, set.listsFilter),
             ])]
@@ -209,7 +207,7 @@ struct SettingsDialog {
                     if !on { model.cancelSpeechDownload() }
                 }),
             ]),
-            PreferencesGroup("Speech Model", description: "OpenAI's Whisper large-v3-turbo and Silero voice detection (both MIT licensed), downloaded from \(SpeechModelFile.host). The download is the only time this feature uses the internet.", [
+            PreferencesGroup("Speech Model", description: Wording.speechModel, [
                 Row.value("Status") {
                     switch model.speechModel {
                     case .missing: "Not downloaded"
@@ -244,7 +242,7 @@ struct SettingsDialog {
         }.enabled(when: { usage.value != 0 })
         let row = Row.value("Preview Cache") { usage.value.map { "\(Format.bytes($0)) of \(Format.bytes(PreviewService.defaultLimitBytes))" } ?? "…" }
         return page("Storage", "drive-harddisk-symbolic", [
-            PreferencesGroup("", description: "Still frames and short samples made for previews. The oldest are removed automatically when the cache is full. The preview currently shown is kept.", [
+            PreferencesGroup("", description: Wording.previewCache, [
                 row.working(on: { true }) { _ in usage.value = await model.previews.usage() },
                 Row.value("Location", model.previews.directory.path(percentEncoded: false).tildePath),
                 Row.buttons([clear]),

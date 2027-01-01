@@ -69,7 +69,7 @@ struct EditSections {
             field("Crop Width", \.width) { reference().width }, field("Crop Height", \.height) { reference().height },
             Row.note { "Of \(reference().width) × \(reference().height) source pixels, before rotation and resizing." },
             Row.buttons([Button.text("Reset Crop") { model.workspace.setCrop(scope.sourceID, nil) }.enabled(when: { scope.edits.crop != nil })]),
-            Row.choice("Frame Rate", help: "Same as Source keeps the original frame timing. A constant rate repeats or drops frames as needed.",
+            Row.choice("Frame Rate", help: Wording.frameRate,
                        options: { [Option(Rational?.none, "Same as Source")] + FrameRateChoice.offered.map { Option($0, FrameRateChoice.label($0)) } },
                        get: { if case .constant(let rate) = scope.edits.frameRate { rate } else { nil } },
                        set: { model.workspace.setFrameRate(scope.sourceID, $0.map(FrameRateChoice.constant) ?? .preserve) }),
@@ -104,7 +104,7 @@ struct EditSections {
                        get: { scope.edits.speedAudio }, set: { value in scope.edit("Speed Audio") { $0.speedAudio = value } })
                 .shown(when: { scope.edits.speed != .normal && hasOwnSound() }),
             Row.toggle("Reverse", get: { scope.edits.reverse }, set: { value in scope.edit("Reverse") { $0.reverse = value } }),
-            Row.toggle("Reverse the Audio Too", help: "Otherwise the reversed video has no audio.",
+            Row.toggle("Reverse the Audio Too", help: Wording.reversedWithoutAudio,
                        get: { scope.edits.reverseAudio }, set: { value in scope.edit("Reverse Audio") { $0.reverseAudio = value } })
                 .shown(when: { scope.edits.reverse && hasOwnSound() }),
             Row.value("Output Length") { scope.compiled?.duration.map { Timecode.format($0) } ?? "—" },
@@ -189,7 +189,7 @@ struct EditSections {
             button.sensitive = count > 0 && count <= EditCompiler.maximumSegments
         }
         return Section.make("Suggested Cuts", [
-            Row.note { hasFindings() ? nil : "Finds silent parts, black parts, and scene changes, so you can leave parts out without searching for them. Nothing changes until you apply it." },
+            Row.note { hasFindings() ? nil : Wording.suggestedCuts },
             Row.choice("Split At", options: { [Option(SuggestedCuts.Kind.silence, "Silence"), Option(.black, "Black Parts"), Option(.scenes, "Scene Changes")] },
                        get: { choice.value.kind }, set: { choice.value = Choice(kind: $0, minimum: choice.value.minimum) }).shown(when: hasFindings),
             Row.time("Ignore Shorter Than", step: { MediaTime.tenthStep }, get: { choice.value.minimum },
@@ -203,7 +203,7 @@ struct EditSections {
                     return "A video can have at most \(EditCompiler.maximumSegments) segments. Raise “Ignore Shorter Than” or keep more parts next to each other."
                 }
                 return [count > Self.shownParts ? "Showing the first \(Self.shownParts) of \(count) parts. Raise “Ignore Shorter Than” to get fewer." : nil,
-                        scope.edits.trim != nil || !scope.edits.segments.isEmpty ? "Replaces the current trim and segments." : nil]
+                        scope.edits.trim != nil || !scope.edits.segments.isEmpty ? Wording.replacesCuts : nil]
                     .compactMap { $0 }.joined(separator: "\n")
             },
             Row.buttons([apply]).shown(when: { parts().count > 1 }),
@@ -222,8 +222,8 @@ struct EditSections {
         default: "not tagged"
         }
         return Section.make("Effects", [
-            Row.toggle("Deinterlace", help: order.map { $0 == "progressive" ? "This video is progressive; deinterlacing isn't needed." : "This video is interlaced (\($0))." }
-                           ?? "Removes interlacing combs from video recorded in fields.",
+            Row.toggle("Deinterlace", help: order.map { $0 == "progressive" ? Wording.isProgressive : "This video is interlaced (\($0))." }
+                           ?? Wording.deinterlace,
                        get: { scope.edits.deinterlace }, set: { value in scope.edit("Deinterlace") { $0.deinterlace = value } }),
             Row.choice("Denoise", options: { [Option(Denoise.off, "Off"), Option(.light, "Light"), Option(.medium, "Medium"), Option(.strong, "Strong")] },
                        get: { scope.edits.denoise }, set: { value in scope.edit("Denoise") { $0.denoise = value } }),
@@ -267,7 +267,7 @@ struct EditSections {
             }
         }
         return Section.make("Replacement Audio", [
-            Row.note { isSet() ? nil : "Use the audio from another file instead of this video's audio." },
+            Row.note { isSet() ? nil : Wording.replacementAudio },
             Row.value("File") { scope.edits.replacementAudio?.source.fileName ?? "" }.shown(when: isSet),
             Row.value("Length") { scope.edits.replacementAudio.map { Timecode.format($0.duration) } ?? "" }.shown(when: isSet),
             Row.choice("Length Policy", options: {
@@ -275,14 +275,7 @@ struct EditSections {
             }, get: { scope.edits.replacementAudio?.policy ?? .fitToVideo }, set: { policy in
                 scope.edit("Audio Length Policy") { $0.replacementAudio?.policy = policy }
             }).shown(when: isSet),
-            Row.note {
-                switch scope.edits.replacementAudio?.policy {
-                case nil: nil
-                case .fitToVideo: "The video's length: longer audio is cut, shorter audio ends in silence."
-                case .loopVideo: "The audio's length: the edited video repeats until the audio ends."
-                case .keepAudioLength: "The audio's length: the last frame is held if the audio is longer, the video is cut if it is shorter."
-                }
-            },
+            Row.note { scope.edits.replacementAudio.map { Wording.length($0.policy) } },
             Row.note { message.value },
             Row.buttons([choose, Button.text("Remove") { scope.edit("Remove Replacement Audio") { $0.replacementAudio = nil } }.shown(when: isSet)]),
             issues(EditIssueFields.replacementAudio),
@@ -312,7 +305,7 @@ struct EditSections {
         let usesSpeech: @MainActor () -> Bool = { model.preferences.automaticSubtitles }
         let fonts = Row.note {
             guard scope.edits.subtitles?.mode == .burnIn, let file = assFile(), let missing = model.missingSubtitleFonts[file], !missing.isEmpty else { return nil }
-            return "These fonts aren't installed and will be replaced: \(missing.joined(separator: ", "))."
+            return Wording.replacedFonts(missing)
         }
         return Section.make("Subtitles", [
             Row.choice("Subtitles", options: {
@@ -334,23 +327,23 @@ struct EditSections {
                 .shown(when: { scope.edits.subtitles != nil }),
             Row.note {
                 scope.edits.subtitles.map {
-                    $0.mode == .burnIn ? "Drawn into the picture at the source's times, so they follow trims, segments, and speed."
-                        : "A track viewers can turn on or off. Needs the video's timing unchanged."
+                    $0.mode == .burnIn ? Wording.burnedIn
+                        : Wording.subtitleTrack
                 }
             },
-            Row.note { bitmaps == 0 ? nil : "\(bitmaps == 1 ? "One picture-based subtitle track" : "\(bitmaps) picture-based subtitle tracks") can't be converted or burned in by this version." },
+            Row.note { bitmaps == 0 ? nil : Wording.bitmapSubtitles(bitmaps) },
             fonts.working(on: assFile) { if let file = $0 { await model.inspectSubtitleFonts(file) } },
             Row.note { message.value },
             Row.buttons([choose]),
-            Row.choice("Spoken Language", help: "Choosing the language is more reliable than detecting it, above all for short sentences.", options: {
+            Row.choice("Spoken Language", help: Wording.spokenLanguage, options: {
                 [Option(SpeechLanguage.automatic, "Detect")]
                     + SpeechLanguage.offered.map { Option($0, Format.language($0.code)) }.sorted { $0.label < $1.label }
             }, get: { language.value }, set: { language.value = $0 }).shown(when: usesSpeech),
         ] + HelperRow.make(scope, kind: .speech, title: { "Create Subtitles from Speech" }, blocked: { model.transcribeBlockedReason(scope.sourceID) },
                            start: { model.transcribe(scope.sourceID, language: language.value) }).map { $0.shown(when: usesSpeech) } + [
             Row.note {
-                usesSpeech() ? "Runs offline on this computer. Saves a new .srt file in the destination folder."
-                    : "Subtitles can also be created from speech, offline on this computer. Turn it on in Settings › Subtitles."
+                usesSpeech() ? Wording.speechOffline
+                    : Wording.speechIsOff
             },
             Row.buttons([settings]).shown(when: { !usesSpeech() }),
             issues(EditIssueFields.subtitles),
@@ -371,7 +364,7 @@ struct EditSections {
             issues(fields),
             Row.note {
                 guard showsPixels, !scope.edits[keyPath: path].isEmpty, let compiled = scope.compiled else { return nil }
-                return "Pixels from the top-left of the \(compiled.width) × \(compiled.height) output. In the Edited view, drag a box to move it or a corner to resize it."
+                return Wording.layerPixels(compiled)
             },
         ])
     }
@@ -454,7 +447,7 @@ struct EditSections {
             scope.edit("Add Blur") { $0.blurs.append(.centered(width: compiled.width, height: compiled.height)) }
             scope.preview.selectedLayer = .blur(scope.edits.blurs.count - 1)
         }.enabled(when: { scope.compiled != nil })
-        add.tooltipText = "Blur a rectangle, such as a license plate or a face"
+        add.tooltipText = Wording.blur
         return layers("Blur", \.blurs, add: add, fields: EditIssueFields.blurs, showsPixels: true) { index in
             let item = LayerItem(scope, \.blurs, index, .blur(index), "Blur")
             return [item.header(title: { "Blur \(index + 1)" })]
@@ -608,7 +601,7 @@ final class LayerItem<Value> {
             Row.number("Y", range: { -16384...16384 }, get: { Double(current().y) }, set: { move(nil, Int($0)) }).enabled(when: canMove),
             Row.buttons([add, remove]),
             Row.custom(times).shown(when: { !item.value[keyPath: keys].isEmpty }),
-            Row.note { item.value[keyPath: keys].count >= LayerKey.limit ? "Up to \(LayerKey.limit) position keys. Remove a key before adding another." : nil },
+            Row.note { item.value[keyPath: keys].count >= LayerKey.limit ? Wording.keyLimit : nil },
         ]
     }
 }

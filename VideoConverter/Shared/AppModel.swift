@@ -49,7 +49,6 @@ final class AppModel {
     /// Smoke-test results for listed hardware encoders (M7); empty until checked.
     private(set) var hardware: [EncoderID: HardwareStatus] = [:]
     private let hardwareCheck: HardwareEncoderCheck
-    private(set) var feasibility: FeasibilityReport?
     private(set) var explicitSelection: ToolSelection?
     private(set) var configurationIssue: ToolConfigurationStore.LoadIssue?
     /// Long helpers the person starts (cuts, quality, speech), one at a time.
@@ -219,7 +218,7 @@ final class AppModel {
 
     // MARK: Tools
 
-    /// "Check Again": full rediscovery, capability refresh when identity changed, and a bounded probe.
+    /// "Check Again": full rediscovery, and capability refresh when identity changed.
     func checkTools() async {
         await check {
             await hardwareCheck.forget()
@@ -234,12 +233,10 @@ final class AppModel {
     private func check(_ resolve: () async -> ToolchainSnapshot) async {
         toolState = .checking
         let snapshot = await resolve()
-        let report = await FeasibilityCheck.run(snapshot: snapshot, runner: runner)
         let selection = await toolchain.configuration.explicitSelection
         let issue = await toolchain.configurationIssue
         // Same tools, not the same snapshot: a job's or new file's revalidation may refresh it meanwhile.
         guard await toolchain.snapshot?.fingerprint == snapshot.fingerprint else { return }
-        feasibility = report
         explicitSelection = selection
         configurationIssue = issue
         toolState = snapshot.isReady ? .ready(snapshot) : .unavailable(snapshot)

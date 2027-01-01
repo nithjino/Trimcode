@@ -146,8 +146,8 @@ public struct QueueRecovery: Sendable {
         if let path = journal.publishedPath, let identity = AttemptJournal.FileIdentity.of(path), identity.isSameFile(as: staged) {
             return (path, identity)
         }
-        let stillStaged = journal.stagedOutput.flatMap(AttemptJournal.FileIdentity.of).map { $0.isSameFile(as: staged) } ?? false
-        if !stillStaged, let found = findPublished(staged, reservedPath: journal.reservedPath) {
+        // Even while the staged name is still there: a hard link gives the file both names for a moment.
+        if let found = findPublished(staged, reservedPath: journal.reservedPath) {
             return (found, AttemptJournal.FileIdentity.of(found) ?? staged)
         }
         return nil

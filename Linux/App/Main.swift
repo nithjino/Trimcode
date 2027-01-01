@@ -6,6 +6,8 @@ import Foundation
 @MainActor
 enum TrimcodeApp {
     static func main() {
+        // /tmp is kept in memory on Fedora, and samples and the speech model can take gigabytes.
+        setenv("TMPDIR", "/var/tmp", 0)
         let arguments = CommandLine.arguments
         let options = LaunchOptions.parse(arguments)
         // Verification launches use their own folders, so they may run beside the person's app.

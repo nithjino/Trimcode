@@ -78,10 +78,10 @@ struct JobPage {
             return [PreferencesGroup("Waiting", [
                 Row.note {
                     let position = (jobs.queued.firstIndex { $0.id == id } ?? 0) + 1
-                    return jobs.paused ? "The queue is paused. This conversion is number \(position) in line."
-                        : position <= jobs.maximumRunning - jobs.running.count ? "Starting…" : "Waiting for earlier conversions to finish (number \(position) in line)."
+                    return jobs.paused ? Wording.paused(position: position)
+                        : position <= jobs.maximumRunning - jobs.running.count ? "Starting…" : Wording.waiting(position: position)
                 },
-                Row.note("These settings were frozen when the conversion was added. Changing the video's settings now makes a new conversion."),
+                Row.note(Wording.frozenSettings),
                 Row.buttons([
                     Button.text("Move Up") { jobs.move(id, by: -1) }.enabled(when: { jobs.canMove(id, by: -1) }),
                     Button.text("Move Down") { jobs.move(id, by: 1) }.enabled(when: { jobs.canMove(id, by: 1) }),
@@ -99,9 +99,9 @@ struct JobPage {
                 Row.value("Saved As", output.path),
                 Row.value("File Size", Format.bytes(output.size)),
                 Row.value("Length", output.duration.map(Format.duration) ?? "").visible(output.duration != nil),
-                Row.note { output.renamedForCollision ? "Another file already had the planned name, so this one was saved under a new name." : nil },
-                Row.note { output.exceededTargetBytes.map { "Saved at your request although it is larger than the \(TargetSizeBudget.describe($0)) target." } },
-                Row.note { output.cancelArrivedDuringPublication ? "The conversion had already finished when it was canceled, so the file was kept." : nil },
+                Row.note { output.renamedForCollision ? Wording.renamed : nil },
+                Row.note { output.exceededTargetBytes.map { Wording.exceeds(target: $0) } },
+                Row.note { output.cancelArrivedDuringPublication ? Wording.finishedBeforeCancel : nil },
                 Row.buttons([
                     withSelf(Button.text("Open") {}) { FileActions.open(output.path, from: $0) }.cssClass(.suggestedAction),
                     reveal(output.path),
@@ -123,32 +123,32 @@ struct JobPage {
             var rows: [Widget] = [
                 Row.custom(Row.iconLine("dialog-error-symbolic", style: .error, text: failure.message)),
                 Row.note(failure.recovery),
-                Row.note(failure.held == nil ? "No output was saved. Your source video was not changed."
-                                             : "The larger file is kept privately until you decide. Your source video was not changed."),
+                Row.note(failure.held == nil ? Wording.nothingSaved
+                                             : Wording.resultHeld),
             ]
             if let held = failure.held {
                 let smaller = Button.text("Retry Smaller") { model.retrySmaller(id) }
-                smaller.tooltipText = "Converts again at a lower bitrate based on the \(TargetSizeBudget.describe(held.bytes)) result, and deletes that result"
+                smaller.tooltipText = Wording.retrySmaller(than: held)
                 rows.append(Row.buttons([busy(Button.text("Save Larger File") { whileWorking { await model.saveHeld(id) } }), smaller,
                                          Button.text("Discard") { jobs.discardHeld(.init(jobIDs: [id], retries: false)) }]))
             }
             rows.append(Row.buttons(actions))
             return [PreferencesGroup("Problem", rows), details(failure)]
         case .canceled:
-            return [PreferencesGroup("Canceled", [Row.note("The conversion was canceled and its unfinished file was removed."), Row.buttons([retry, remove])])]
+            return [PreferencesGroup("Canceled", [Row.note(Wording.canceled), Row.buttons([retry, remove])])]
         case .interrupted(let interruption):
             var rows: [Widget]
             switch interruption.kind {
             case .stopped:
-                rows = [Row.note("Conversion was interrupted. Restart from the beginning."), Row.note(interruption.detail), Row.buttons([retry, remove])]
+                rows = [Row.note(Wording.interrupted), Row.note(interruption.detail), Row.buttons([retry, remove])]
             case .stillRunning:
-                retry.tooltipText = "Starts again in a new folder; the earlier files are not touched."
-                rows = [Row.note("Trimcode stopped while converting, and its FFmpeg process may still be running."), Row.note(interruption.detail),
+                retry.tooltipText = Wording.retryKeepsFiles
+                rows = [Row.note(Wording.maybeStillRunning), Row.note(interruption.detail),
                         Row.buttons([Button.text("Check Again") { jobs.recheck() }, retry])]
             case .outputFound:
-                rows = [Row.note("The conversion had finished before Trimcode stopped.")]
+                rows = [Row.note(Wording.finishedBeforeStop)]
                 if let path = interruption.outputPath { rows.append(Row.value("File", path)) }
-                rows += [Row.note("Keep it after a final check, or remove this entry; the file itself is never deleted."),
+                rows += [Row.note(Wording.keepOrRemove),
                          Row.buttons([busy(Button.text("Keep This File") { whileWorking { await model.adopt(id) } })]
                              + (interruption.outputPath.map { [reveal($0)] } ?? []) + [remove])]
             }
@@ -172,7 +172,7 @@ struct JobPage {
         let expander = ExpanderRow(title: "Details")
         for row in rows { expander.addRow(row) }
         let copy = withSelf(Button.text("Copy Details") {}) { $0.clipboard.setText(JobSummary.failureReport(job(), failure)) }
-        copy.tooltipText = "Copy the problem, its details, and the FFmpeg command for troubleshooting"
+        copy.tooltipText = Wording.copyDetails
         return PreferencesGroup("", [expander, Row.buttons([copy])])
     }
 
@@ -240,7 +240,7 @@ struct RecoveryPage {
     func view() -> Widget {
         let model = model
         return Page.scrolling([
-            PreferencesGroup("After Restart", description: "Files that were not certainly created by Trimcode are never deleted.", model.jobs.recoveryNotes.map { note in
+            PreferencesGroup("After Restart", description: Wording.recovery, model.jobs.recoveryNotes.map { note in
                 let row = Row.value(note.message, note.detail ?? "")
                 row.titleLines = 0
                 row.removeCSSClass("property")

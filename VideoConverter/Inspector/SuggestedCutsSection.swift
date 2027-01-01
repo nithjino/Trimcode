@@ -22,7 +22,7 @@ struct SuggestedCutsSection: View {
             if let findings = model.cutFindings[sourceID], let duration = asset.duration {
                 results(findings, duration: duration)
             } else {
-                Text("Finds silent parts, black parts, and scene changes, so you can leave parts out without searching for them. Nothing changes until you apply it.")
+                Text(Wording.suggestedCuts)
                     .secondaryNote(wraps: true)
             }
             HelperControls(model: model, sourceID: sourceID, kind: .cuts, identifier: "findCutsButton",
@@ -66,7 +66,7 @@ struct SuggestedCutsSection: View {
                 Text("A video can have at most \(EditCompiler.maximumSegments) segments. Raise “Ignore shorter than” or keep more parts next to each other.")
                     .secondaryNote(wraps: true)
             } else if edits.trim != nil || !edits.segments.isEmpty {
-                Text("Replaces the current trim and segments.").secondaryNote()
+                Text(Wording.replacesCuts).secondaryNote()
             }
         }
     }

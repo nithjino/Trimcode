@@ -73,8 +73,8 @@ struct Inspector {
             Row.note {
                 let settings = scope.settings
                 if let current = model.matchingPreset(settings) { return current.summary }
-                return settings.presetID.flatMap(model.preset).map { "Changed from \($0.name). Save as a preset to reuse these settings." }
-                    ?? "Custom settings. Save as a preset to reuse them."
+                return settings.presetID.flatMap(model.preset).map { Wording.changed(from: $0) }
+                    ?? Wording.customSettings
             },
             Row.note {
                 Self.builtInPresets.compactMap { preset in model.unavailableReason(preset).map { "\(preset.name) is unavailable: \($0)" } }
@@ -102,7 +102,7 @@ struct Inspector {
         let model = model, scope = scope
         let name = EntryRow(title: "Preset Name")
         name.activatesDefault = true
-        let dialog = AlertDialog(heading: "Save as Preset", body: "Saves this video's format, codecs, and quality. Tracks, edits, and the destination are not part of a preset.")
+        let dialog = AlertDialog(heading: "Save as Preset", body: Wording.presetContents)
         let note = Row.caption("").visible(false)
         let list = ListBox().cssClass(.boxedList)
         list.selectionMode = GTK_SELECTION_NONE
@@ -120,7 +120,7 @@ struct Inspector {
             let text = (name?.text ?? "").trimmingCharacters(in: .whitespacesAndNewlines)
             dialog?.setResponseEnabled("save", enabled: !text.isEmpty)
             let replaces = model.customPresets.contains { $0.name.compare(text, options: .caseInsensitive) == .orderedSame }
-            note?.text = "A preset with this name exists and will be replaced."
+            note?.text = Wording.presetReplaced
             note?.visible = replaces
         }
         dialog.choose(parent: parent) { response in
@@ -164,17 +164,17 @@ struct Inspector {
             },
             Row.note {
                 hasPicture() && scope.settings.video.encoder == .copy
-                    ? "The video is kept exactly as it is: faster and lossless, but trimming, cropping, resizing, rotating, and frame rate changes aren't available."
+                    ? Wording.copiedVideo
                     : nil
             },
         ]
         rows += rateRows(profile, hasPicture)
-        rows.append(contentsOf: HelperRow.make(scope, kind: .quality, title: { "Find Smallest Size That Looks the Same" }, blocked: {
+        rows.append(contentsOf: HelperRow.make(scope, kind: .quality, title: { Wording.findQuality }, blocked: {
             model.qualitySearchBlockedReason(scope.plan)
         }, start: { if let plan = scope.plan { model.findQuality(scope.sourceID, plan: plan) } }).map {
             $0.shown(when: { hasPicture() && profile().map { QualitySearch(encoder: $0.encoder) != nil } == true })
         })
-        rows.append(Row.choice("Speed", help: "Slower encoding usually gives a smaller file at the same quality.",
+        rows.append(Row.choice("Speed", help: Wording.speed,
                                options: { (profile()?.speeds ?? []).map { Option($0.value, $0.label) } },
                                get: { scope.settings.video.speed }, set: { value in scope.change("Speed") { $0.video.speed = value } })
             .shown(when: { hasPicture() && (profile()?.speeds.count ?? 0) > 1 }))
@@ -204,7 +204,7 @@ struct Inspector {
             Row.note {
                 guard let video = hdr() else { return nil }
                 guard losesHDR() else { return HDRPolicy.outcome(video, settings: scope.settings) }
-                return keeper() == nil ? "This format can't store HDR. Choose MP4, MOV, MKV, or WebM, or Convert to SDR."
+                return keeper() == nil ? Wording.formatLosesHDR
                                        : "The chosen codec can't store HDR."
             },
             Row.buttons([use]).shown(when: { losesHDR() && keeper() != nil }),

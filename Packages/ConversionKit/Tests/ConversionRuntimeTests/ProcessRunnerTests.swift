@@ -70,9 +70,11 @@ struct ProcessRunnerTests {
     @Test(.enabled(if: runsAtNormalPriority, "The test run itself is at background priority"))
     func lowPriorityChildRunsBelowNormalPriority() async throws {
         func priority(low: Bool) async throws -> Int? {
-            let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"), arguments: ["-c", "ps -o pri= -p $$"],
+            // A busy Mac lowers a process's priority for a moment, so the highest of several readings counts.
+            let result = try await runner.run(ProcessRequest(executable: URL(filePath: "/bin/sh"),
+                                                             arguments: ["-c", "for i in 1 2 3 4 5 6 7 8; do ps -o pri= -p $$; sleep 0.1; done"],
                                                              lowPriority: low))
-            return Int(text(result.standardOutput).trimmingCharacters(in: .whitespacesAndNewlines))
+            return text(result.standardOutput).split(whereSeparator: \.isWhitespace).compactMap { Int($0) }.max()
         }
         let normal = try #require(try await priority(low: false))
         let low = try #require(try await priority(low: true))

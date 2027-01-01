@@ -328,7 +328,11 @@ struct PlannerTests {
 struct OutputContractTests {
     @Test func defaultAndCollisionNames() {
         #expect(OutputNaming.defaultFileName(sourceFileName: "interview.mov", fileExtension: "mp4") == "interview-converted.mp4")
-        #expect(OutputNaming.defaultFileName(sourceFileName: ".hidden", fileExtension: "mp4") == ".hidden-converted.mp4")
+        #expect(OutputNaming.defaultFileName(sourceFileName: ".hidden", fileExtension: "mp4") == "hidden-converted.mp4")
+        for source in ["2024-01-01 10:30:00.mkv", ".clip.mp4", ". .", "a\nb.mov", String(repeating: "é", count: 120) + ".mp4"] {
+            let name = OutputNaming.defaultFileName(sourceFileName: source, fileExtension: "webm")
+            #expect(OutputNaming.normalizedFileName(name, fileExtension: "webm") == .valid(name), "the suggested name for \(source) must be usable")
+        }
         #expect(OutputNaming.defaultFileName(sourceFileName: "a.b.c.mkv", fileExtension: "mp4") == "a.b.c-converted.mp4")
         #expect(OutputNaming.candidate("clip-converted.mp4", number: 1) == "clip-converted.mp4")
         #expect(OutputNaming.candidate("clip-converted.mp4", number: 3) == "clip-converted-3.mp4")

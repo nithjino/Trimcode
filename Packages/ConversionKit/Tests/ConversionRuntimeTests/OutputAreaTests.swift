@@ -186,9 +186,10 @@ struct OutputAreaTests {
             try area.reserve(directory: scratch.path("locked"), fileName: "a.mp4", attemptID: "a")
         }
         let greedy = OutputArea(minimumFreeBytes: .max)
-        #expect(throws: OutputAreaError.self) {
+        let full = #expect(throws: OutputAreaError.self) {
             try greedy.reserve(directory: scratch.directory, fileName: "a.mp4", attemptID: "a")
         }
+        #expect((full as (any Error)?)?.localizedDescription.hasPrefix("There is not enough free space") == true, "a sentence, not a code name")
     }
 
     /// The attempt journal, source identities, and tool fingerprints read the device the same way (H06).

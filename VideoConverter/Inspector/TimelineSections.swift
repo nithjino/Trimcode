@@ -85,7 +85,7 @@ struct TimelineSections: View, EditRecipeSection {
                 .accessibilityIdentifier("reverseToggle")
             if edits.reverse, settings.audio != .none, edits.replacementAudio == nil {
                 Toggle("Reverse the audio too", isOn: editBinding(\.reverseAudio, undoName: "Reverse Audio"))
-                    .help("Otherwise the reversed video has no audio.")
+                    .help(Wording.reversedWithoutAudio)
             }
             if let duration = compiled?.duration {
                 LabeledContent("Output length", value: Timecode.format(duration))
@@ -101,8 +101,8 @@ struct TimelineSections: View, EditRecipeSection {
     private var effects: some View {
         CollapsibleSection("Effects") {
             Toggle("Deinterlace", isOn: editBinding(\.deinterlace, undoName: "Deinterlace"))
-                .help(video?.fieldOrder.map { $0 == "progressive" ? "This video is progressive; deinterlacing isn't needed." : "This video is interlaced (\($0))." }
-                      ?? "Removes interlacing combs from video recorded in fields.")
+                .help(video?.fieldOrder.map { $0 == "progressive" ? Wording.isProgressive : "This video is interlaced (\($0))." }
+                      ?? Wording.deinterlace)
             Picker("Denoise", selection: editBinding(\.denoise, undoName: "Denoise")) {
                 Text("Off").tag(Denoise.off)
                 Text("Light").tag(Denoise.light)
@@ -173,10 +173,10 @@ struct TimelineSections: View, EditRecipeSection {
                     Text("Keep Audio Length").tag(AudioDurationPolicy.keepAudioLength)
                 }
                 .accessibilityIdentifier("audioPolicyPicker")
-                Text(policyDescription(replacement.policy)).secondaryNote(wraps: true)
+                Text(Wording.length(replacement.policy)).secondaryNote(wraps: true)
                 Button("Remove Replacement Audio") { set("Remove Replacement Audio") { $0.replacementAudio = nil } }
             } else {
-                Text("Use the audio from another file instead of this video's audio.").secondaryNote()
+                Text(Wording.replacementAudio).secondaryNote()
             }
             Button(edits.replacementAudio == nil ? "Replace Audio…" : "Choose Another File…") { chooseFile() }
                 .accessibilityIdentifier("replaceAudioButton")
@@ -184,14 +184,6 @@ struct TimelineSections: View, EditRecipeSection {
                 Label(replacementMessage, systemImage: "exclamationmark.triangle").fixedSize(horizontal: false, vertical: true)
             }
             ForEach(allIssues.under(EditIssueFields.replacementAudio)) { IssueRow(issue: $0) }
-        }
-    }
-
-    private func policyDescription(_ policy: AudioDurationPolicy) -> String {
-        switch policy {
-        case .fitToVideo: "The video's length: longer audio is cut, shorter audio ends in silence."
-        case .loopVideo: "The audio's length: the edited video repeats until the audio ends."
-        case .keepAudioLength: "The audio's length: the last frame is held if the audio is longer, the video is cut if it is shorter."
         }
     }
 

@@ -14,7 +14,7 @@ struct BatchView: View {
         VStack(alignment: .leading, spacing: 12) {
             VStack(alignment: .leading, spacing: 4) {
                 Text("\(sources.count) Videos Selected").font(.title2.bold())
-                Text(ready == sources.count ? "All are ready. Each is converted with its own settings."
+                Text(ready == sources.count ? Wording.batchReady
                                             : "\(ready) of \(sources.count) are ready. Videos that aren't are skipped.")
                     .foregroundStyle(.secondary)
                     .accessibilityIdentifier("batchSummary")
@@ -39,7 +39,7 @@ struct BatchView: View {
                     .disabled(workspace.copiedSettings == nil)
                     .help(workspace.copiedSettings == nil
                           ? "Select one video and choose Copy Settings in the Video menu first"
-                          : "Apply the copied format, quality, and edits. Trims, subtitles, and file names stay as they are.")
+                          : Wording.pasteSettings)
                     .accessibilityIdentifier("batchPasteButton")
                 if workspace.selectedJoin != nil {
                     Button("Join Into One Video") { workspace.joinSelected() }

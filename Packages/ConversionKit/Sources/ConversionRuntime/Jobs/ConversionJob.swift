@@ -522,23 +522,20 @@ public final class ConversionJob: Sendable, Identifiable {
     }
 
     private func destinationFailure(_ error: any Error, _ diagnostics: JobDiagnostics) -> JobOutcome {
-        let areaError = error as? OutputAreaError
+        let areaError = error as? OutputAreaError ?? .stagingFailed(code: 0)
+        let message = areaError.localizedDescription
         return switch areaError {
-        case .directoryMissing?:
-            failure(.destinationMissing, "The destination folder no longer exists.", "Choose another destination.", diagnostics)
-        case .directoryNotWritable?:
-            failure(.destinationNotWritable, "Trimcode can't save files in the destination folder.",
-                    "Choose a folder you can write to.", diagnostics)
-        case .unsupportedVolume?:
-            failure(.destinationUnsupported, areaError?.errorDescription ?? "",
+        case .directoryMissing:
+            failure(.destinationMissing, message, "Choose another destination.", diagnostics)
+        case .directoryNotWritable:
+            failure(.destinationNotWritable, message, "Choose a folder you can write to.", diagnostics)
+        case .unsupportedVolume:
+            failure(.destinationUnsupported, message,
                     "Export to a folder on this \(PlatformText.computer), then copy the file.", diagnostics)
-        case .insufficientSpace(let available)?:
-            failure(.insufficientSpace,
-                    "There is not enough free space at the destination (\(ByteCountFormatter.string(fromByteCount: available, countStyle: .file)) available).",
-                    "Free some space or choose another destination.", diagnostics)
-        default:
-            failure(.destinationNotWritable, "Trimcode couldn't prepare the destination folder.",
-                    "Choose another destination.", diagnostics)
+        case .insufficientSpace:
+            failure(.insufficientSpace, message, "Free some space or choose another destination.", diagnostics)
+        case .stagingFailed, .publicationFailed, .noFreeName:
+            failure(.destinationNotWritable, message, "Choose another destination.", diagnostics)
         }
     }
 }

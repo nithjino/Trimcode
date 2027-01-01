@@ -239,9 +239,9 @@ struct JobDetailView: View {
         case .queued:
             Section("Waiting") {
                 let position = (jobs.queued.firstIndex { $0.id == job.id } ?? 0) + 1
-                Text(jobs.paused ? "The queue is paused. This conversion is number \(position) in line."
-                                 : position <= jobs.maximumRunning - jobs.running.count ? "Starting…" : "Waiting for earlier conversions to finish (number \(position) in line).")
-                Text("These settings were frozen when the conversion was added. Changing the video's settings now makes a new conversion.")
+                Text(jobs.paused ? Wording.paused(position: position)
+                                 : position <= jobs.maximumRunning - jobs.running.count ? "Starting…" : Wording.waiting(position: position))
+                Text(Wording.frozenSettings)
                     .secondaryNote()
                 HStack {
                     Button("Move Up") { jobs.move(job.id, by: -1) }.disabled(!jobs.canMove(job.id, by: -1))
@@ -273,15 +273,15 @@ struct JobDetailView: View {
                 LabeledContent("File size", value: Format.bytes(output.size))
                 if let duration = output.duration { LabeledContent("Length", value: Format.duration(duration)) }
                 if output.renamedForCollision {
-                    Text("Another file already had the planned name, so this one was saved under a new name.")
+                    Text(Wording.renamed)
                         .foregroundStyle(.secondary)
                 }
                 if let target = output.exceededTargetBytes {
-                    Text("Saved at your request although it is larger than the \(TargetSizeBudget.describe(target)) target.")
+                    Text(Wording.exceeds(target: target))
                         .foregroundStyle(.secondary)
                 }
                 if output.cancelArrivedDuringPublication {
-                    Text("The conversion had already finished when it was canceled, so the file was kept.")
+                    Text(Wording.finishedBeforeCancel)
                         .foregroundStyle(.secondary)
                 }
                 HStack {
@@ -302,8 +302,8 @@ struct JobDetailView: View {
                     .accessibilityLabel(failure.message)
                     .accessibilityIdentifier("failureMessage")
                 Text(failure.recovery).foregroundStyle(.secondary)
-                Text(failure.held == nil ? "No output was saved. Your source video was not changed."
-                                         : "The larger file is kept privately until you decide. Your source video was not changed.")
+                Text(failure.held == nil ? Wording.nothingSaved
+                                         : Wording.resultHeld)
                     .foregroundStyle(.secondary)
                 if let held = failure.held {
                     HStack {
@@ -311,7 +311,7 @@ struct JobDetailView: View {
                         .disabled(working)
                         .accessibilityIdentifier("saveLargerButton")
                         Button("Retry Smaller") { model.retrySmaller(job.id) }
-                            .help("Converts again at a lower bitrate based on the \(TargetSizeBudget.describe(held.bytes)) result, and deletes that result")
+                            .help(Wording.retrySmaller(than: held))
                             .accessibilityIdentifier("retrySmallerButton")
                         Button("Discard") { jobs.discardHeld(.init(jobIDs: [job.id], retries: false)) }
                     }
@@ -337,12 +337,12 @@ struct JobDetailView: View {
             Section {
                 DisclosureGroup("Details") { DiagnosticsView(diagnostics: failure.diagnostics) }
                 Button("Copy Details") { FinderActions.copyText(JobSummary.failureReport(job, failure)) }
-                    .help("Copy the problem, its details, and the FFmpeg command for troubleshooting")
+                    .help(Wording.copyDetails)
                     .accessibilityIdentifier("copyDetailsButton")
             }
         case .canceled:
             Section("Canceled") {
-                Text("The conversion was canceled and its unfinished file was removed.")
+                Text(Wording.canceled)
                 HStack {
                     Button("Retry") { jobs.retry(job.id) }
                     Button("Remove from List") { jobs.remove(job.id) }
@@ -359,7 +359,7 @@ struct JobDetailView: View {
         Section("Interrupted") {
             switch interruption.kind {
             case .stopped:
-                Text("Conversion was interrupted. Restart from the beginning.")
+                Text(Wording.interrupted)
                     .accessibilityIdentifier("interruptionMessage")
                 Text(interruption.detail).foregroundStyle(.secondary)
                 HStack {
@@ -368,22 +368,22 @@ struct JobDetailView: View {
                     Button("Remove from List") { jobs.remove(job.id) }
                 }
             case .stillRunning:
-                Text("Trimcode stopped while converting, and its FFmpeg process may still be running.")
+                Text(Wording.maybeStillRunning)
                     .accessibilityIdentifier("interruptionMessage")
                 Text(interruption.detail).foregroundStyle(.secondary)
                 HStack {
                     Button("Check Again") { jobs.recheck() }
                         .accessibilityIdentifier("checkAgainButton")
                     Button("Retry") { jobs.retry(job.id) }
-                        .help("Starts again in a new folder; the earlier files are not touched.")
+                        .help(Wording.retryKeepsFiles)
                 }
             case .outputFound:
-                Text("The conversion had finished before Trimcode stopped.")
+                Text(Wording.finishedBeforeStop)
                     .accessibilityIdentifier("interruptionMessage")
                 if let path = interruption.outputPath {
                     LabeledContent("File", value: path).textSelection(.enabled)
                 }
-                Text("Keep it after a final check, or remove this entry; the file itself is never deleted.")
+                Text(Wording.keepOrRemove)
                     .foregroundStyle(.secondary)
                 HStack {
                     Button("Keep This File") { whileWorking { await model.adopt(job.id) } }
@@ -438,7 +438,7 @@ struct RecoveryNotesView: View {
             } header: {
                 Text("After Restart")
             } footer: {
-                Text("Files that were not certainly created by Trimcode are never deleted.")
+                Text(Wording.recovery)
             }
             Section {
                 Button("Dismiss") {

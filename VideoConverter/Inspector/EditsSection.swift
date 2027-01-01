@@ -118,7 +118,7 @@ struct EditsSection: View {
                 Text(FrameRateChoice.label(rate)).tag(Optional(rate))
             }
         }
-        .help("Same as Source keeps the original frame timing. A constant rate repeats or drops frames as needed.")
+        .help(Wording.frameRate)
         .accessibilityIdentifier("frameRatePicker")
     }
 }

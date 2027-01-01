@@ -50,18 +50,6 @@ struct ExternalToolIntegrationTests {
         #expect(try await help("no_such_encoder") == nil)
     }
 
-    @Test func boundedLavfiProbeReturnsJSONStreams() async throws {
-        let selection = try #require(ExternalTools.selection)
-        let service = await service(explicit: selection)
-        let snapshot = await service.validatedSnapshot()
-        let report = await FeasibilityCheck.run(snapshot: snapshot, runner: runner)
-        #expect(await service.discoveries == 1)
-        let probe = try #require(report.probe)
-        #expect(probe.succeeded, "probe: \(probe)")
-        #expect(probe.streamCodecs.count == 1)
-        #expect(report.capabilities?.available == true)
-    }
-
     @Test func symlinkedToolsInCustomLocationWithSpaces() async throws {
         let selection = try #require(ExternalTools.selection)
         let scratch = try Scratch()

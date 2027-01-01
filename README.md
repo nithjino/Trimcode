@@ -74,7 +74,7 @@ Queue:
 ## Requirements
 
 - macOS 26 or later on Apple silicon
-- FFmpeg 9 with `ffprobe`, for example from [Homebrew](https://brew.sh):
+- FFmpeg 8 or 9 with `ffprobe`, for example from [Homebrew](https://brew.sh):
 
   ```bash
   brew install ffmpeg
@@ -125,7 +125,7 @@ The Linux app is built for Fedora 44 and GNOME, and shares its engine with the
 Mac app. You build it yourself:
 
 ```bash
-sudo dnf install swift-lang gtk4-devel libadwaita-devel pango-devel cairo-devel fontconfig-devel
+sudo dnf install swift-lang gtk4-devel libadwaita-devel gtksourceview5-devel pango-devel cairo-devel fontconfig-devel
 ./scripts/install-linux.sh
 ```
 

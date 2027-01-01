@@ -11,7 +11,7 @@ struct ToolSetup {
     func view() -> Widget {
         let report = model.toolState.report, chosen = report?.usedExplicitSelection == true, model = model
         let page = MainWindow.status(chosen ? "The FFmpeg Installation You Chose Can't Be Used" : Planner.toolsNeededMessage,
-                                     chosen ? "Trimcode keeps using the programs you chose and does not switch to another installation on its own."
+                                     chosen ? Wording.chosenTools
                                             : "They are installed separately from Trimcode, for example with dnf. Trimcode never installs or changes them.",
                                      icon: "applications-utilities-symbolic")
         let box = Box(spacing: 18)
@@ -67,7 +67,7 @@ struct Batch {
         let model = model, workspace = model.workspace, message = Observed<String?>(nil)
         let summary = Row.caption("").following { label in
             let count = workspace.selectedSources.count, ready = model.convertibleCount
-            label.text = ready == count ? "All are ready. Each is converted with its own settings." : "\(ready) of \(count) are ready. Videos that aren't are skipped."
+            label.text = ready == count ? Wording.batchReady : "\(ready) of \(count) are ready. Videos that aren't are skipped."
         }
         let title = Label("").cssClass(.title2).halign(.start).following { $0.text = "\(workspace.selectedSources.count) Videos Selected" }
         let heading = Box(spacing: 4)
@@ -88,7 +88,7 @@ struct Batch {
         let paste = Button(label: "Paste Settings").runs("app.paste-settings")
         paste.following {
             $0.tooltipText = workspace.copiedSettings == nil ? "Select one video and choose Copy Settings in the menu first"
-                : "Apply the copied format, quality, and edits. Trims, subtitles, and file names stay as they are."
+                : Wording.pasteSettings
         }
         let convert = Button(label: "") {
             let added = model.convertSelection()

@@ -147,6 +147,16 @@ struct QueueRecoveryTests {
         #expect(try Data(contentsOf: URL(filePath: layout.reserved)) == before, "an unrelated file is never adopted or touched")
     }
 
+    /// Publishing with a hard link (`ntfs-3g`) ended before the staged name was removed.
+    @Test func crashBetweenLinkAndUnlinkOffersTheFile() throws {
+        var layout = try layout(stage: .publishing, jobStage: .publishing)
+        layout.journal.stagedFile = AttemptJournal.FileIdentity.of(layout.staged)
+        #expect(link(layout.staged, layout.reserved) == 0)
+        let found = try #require(interruption(QueueRecovery().reconcile(jobs: [layout.job], journals: [layout.journal])))
+        #expect(found.kind == .outputFound && found.outputPath == layout.reserved)
+        #expect(exists(layout.reserved) && !exists(layout.staging))
+    }
+
     @Test func crashAfterTheRenameOffersTheFileOnce() throws {
         var layout = try layout(stage: .publishing, jobStage: .publishing)
         layout.journal.stagedFile = AttemptJournal.FileIdentity.of(layout.staged)
@@ -278,8 +288,9 @@ struct QueueRecoveryTests {
         try Data(repeating: 1, count: 500).write(to: URL(filePath: other))
         changed.state = .interrupted(Interruption(kind: .outputFound, stage: .publishing, attemptID: "a2", outputPath: other,
                                                   outputFile: AttemptJournal.FileIdentity.of(other), detail: ""))
-        try FileManager.default.removeItem(atPath: other)
-        try Data(repeating: 1, count: 500).write(to: URL(filePath: other)) // Same name and size, different file.
+        // Same name and size, different file. Made before the first is gone: ext4 reuses a deleted file's number at once.
+        try Data(repeating: 1, count: 500).write(to: URL(filePath: other + ".new"))
+        #expect(rename(other + ".new", other) == 0)
         try store.save(QueueSnapshot(jobs: [changed], paused: false))
         let reloaded = ConversionQueue(store: store, journals: nil, outputArea: OutputArea(), makeJob: AttemptFactory().make)
         await reloaded.start()
